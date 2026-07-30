@@ -59,6 +59,17 @@ export const projectHandlers = HttpApiBuilder.group(InstanceHttpApi, "project", 
       )
     })
 
+    const updateManaged = Effect.fn("ProjectHttpApi.updateManaged")(function* (ctx: {
+      params: { workspaceID: string }
+      payload: { name: string }
+    }) {
+      return yield* svc.updateManaged({ workspaceID: ctx.params.workspaceID, name: ctx.payload.name }).pipe(
+        Effect.catchTag("Project.ManagedWorkspaceNotFoundError", (error) =>
+          Effect.fail(notFound(`Managed workspace not found: ${error.workspaceID}`)),
+        ),
+      )
+    })
+
     const current = Effect.fn("ProjectHttpApi.current")(function* () {
       return (yield* InstanceState.context).project
     })
@@ -103,6 +114,7 @@ export const projectHandlers = HttpApiBuilder.group(InstanceHttpApi, "project", 
       .handle("managedRoot", managedRoot)
       .handle("managedStorage", managedStorage)
       .handle("deleteManaged", deleteManaged)
+      .handle("updateManaged", updateManaged)
       .handle("current", current)
       .handle("initGit", initGit)
       .handle("update", update)

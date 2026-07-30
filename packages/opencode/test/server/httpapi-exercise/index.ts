@@ -192,6 +192,20 @@ const scenarios: Scenario[] = [
       check(typeof body.time.created === "number", "project create should return creation time")
     }),
   http.protected
+    .patch("/project/managed/{workspaceID}", "project.updateManaged")
+    .mutating()
+    .seeded((ctx) => ctx.managedWorkspace())
+    .at((ctx) => ({
+      path: route("/project/managed/{workspaceID}", { workspaceID: ctx.state.id }),
+      headers: ctx.headers({ "x-opencode-directory": ctx.state.directory }),
+      body: { name: "httpapi workspace" },
+    }))
+    .json(200, (body, ctx) => {
+      object(body)
+      check(body.id === ctx.state.id, "managed workspace update should return updated id")
+      check(body.name === "httpapi workspace", "managed workspace update should persist name")
+    }),
+  http.protected
     .delete("/project/managed/{workspaceID}", "project.deleteManaged")
     .mutating()
     .seeded((ctx) => ctx.managedWorkspace())

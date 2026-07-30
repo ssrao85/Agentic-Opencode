@@ -97,6 +97,7 @@ export const Event = {
 
 export const ManagedWorkspaceEvent = {
   Created: EventV2.define({ type: "managed.workspace.created", schema: ManagedWorkspace.fields }),
+  Updated: EventV2.define({ type: "managed.workspace.updated", schema: ManagedWorkspace.fields }),
   Deleted: EventV2.define({ type: "managed.workspace.deleted", schema: ManagedWorkspace.fields }),
 }
 
@@ -194,6 +195,10 @@ export interface Interface {
   readonly listManaged: () => Effect.Effect<ManagedWorkspace[]>
   readonly createManaged: () => Effect.Effect<ManagedWorkspace>
   readonly getManaged: (workspaceID: string) => Effect.Effect<ManagedWorkspace | undefined>
+  readonly updateManaged: (input: {
+    workspaceID: string
+    name: string
+  }) => Effect.Effect<ManagedWorkspace, ManagedWorkspaceNotFoundError>
   readonly deleteManaged: (
     workspaceID: string,
   ) => Effect.Effect<ManagedWorkspace, ManagedWorkspaceNotFoundError | ManagedWorkspaceUnsafePathError>
@@ -289,6 +294,14 @@ export const layer = Layer.effect(
         GlobalBus.emit("event", {
           directory: "global",
           payload: { type: ManagedWorkspaceEvent.Created.type, properties: data },
+        }),
+      )
+
+    const emitManagedUpdated = (data: ManagedWorkspace) =>
+      Effect.sync(() =>
+        GlobalBus.emit("event", {
+          directory: "global",
+          payload: { type: ManagedWorkspaceEvent.Updated.type, properties: data },
         }),
       )
 
@@ -607,6 +620,23 @@ export const layer = Layer.effect(
       return row ? managedWorkspaceFromRow(row) : undefined
     })
 
+    const updateManaged = Effect.fn("Project.updateManaged")(function* (input: {
+      workspaceID: string
+      name: string
+    }) {
+      const row = yield* db
+        .update(ManagedWorkspaceTable)
+        .set({ name: input.name, time_updated: Date.now() })
+        .where(eq(ManagedWorkspaceTable.id, input.workspaceID))
+        .returning()
+        .get()
+        .pipe(Effect.orDie)
+      if (!row) return yield* new ManagedWorkspaceNotFoundError({ workspaceID: input.workspaceID })
+      const data = managedWorkspaceFromRow(row)
+      yield* emitManagedUpdated(data)
+      return data
+    })
+
     const deleteManaged = Effect.fn("Project.deleteManaged")(function* (workspaceID: string) {
       const workspace = yield* getManaged(workspaceID)
       if (!workspace) return yield* new ManagedWorkspaceNotFoundError({ workspaceID })
@@ -743,6 +773,7 @@ export const layer = Layer.effect(
       listManaged,
       createManaged,
       getManaged,
+      updateManaged,
       deleteManaged,
       get,
       update,

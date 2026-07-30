@@ -14,6 +14,9 @@ const UpdatePayload = Schema.Struct({
   icon: Schema.optional(Project.Info.fields.icon),
   commands: Schema.optional(Project.Info.fields.commands),
 })
+const ManagedWorkspaceUpdatePayload = Schema.Struct({
+  name: Schema.String,
+})
 
 export const ProjectApi = HttpApi.make("project")
   .add(
@@ -79,6 +82,19 @@ export const ProjectApi = HttpApi.make("project")
             identifier: "project.deleteManaged",
             summary: "Delete managed workspace",
             description: "Delete a shared managed workspace, its directory, and its sessions.",
+          }),
+        ),
+        HttpApiEndpoint.patch("updateManaged", `${root}/managed/:workspaceID`, {
+          params: { workspaceID: Schema.String },
+          query: WorkspaceRoutingQuery,
+          payload: ManagedWorkspaceUpdatePayload,
+          success: described(Project.ManagedWorkspace, "Updated managed workspace"),
+          error: [HttpApiError.BadRequest, ApiNotFoundError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "project.updateManaged",
+            summary: "Update managed workspace",
+            description: "Update properties stored for a server-managed workspace.",
           }),
         ),
         HttpApiEndpoint.get("current", `${root}/current`, {

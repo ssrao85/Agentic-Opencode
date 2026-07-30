@@ -13,6 +13,7 @@ import { useLanguage } from "@/context/language"
 import { getProjectAvatarSource } from "@/pages/layout/helpers"
 import { ServerConnection } from "@/context/server"
 import { useGlobal } from "@/context/global"
+import { pathKey } from "@/utils/path-key"
 
 const AVATAR_COLOR_KEYS = ["pink", "mint", "orange", "purple", "cyan", "lime"] as const
 
@@ -26,6 +27,11 @@ export function DialogEditProject(props: { project: LocalProject; server: Server
 
   const folderName = createMemo(() => getFilename(props.project.worktree))
   const defaultName = createMemo(() => props.project.name || folderName())
+  const managedWorkspace = createMemo(() =>
+    serverSync().data.managed_workspace.find(
+      (workspace) => pathKey(workspace.directory) === pathKey(props.project.worktree),
+    ),
+  )
 
   const [store, setStore] = createStore({
     name: defaultName(),
@@ -78,12 +84,22 @@ export function DialogEditProject(props: { project: LocalProject; server: Server
     mutationFn: async () => {
       const name = store.name.trim() === folderName() ? "" : store.name.trim()
       const start = store.startup.trim()
+      const workspace = managedWorkspace()
+
+      if (workspace) {
+        await serverSDK().client.project.updateManaged({
+          workspaceID: workspace.id,
+          directory: props.project.worktree,
+          name,
+        })
+        serverSync().project.meta(props.project.worktree, { name })
+      }
 
       if (props.project.id && props.project.id !== "global") {
         await serverSDK().client.project.update({
           projectID: props.project.id,
           directory: props.project.worktree,
-          name,
+          ...(workspace ? {} : { name }),
           icon: { color: store.color || "", override: store.iconOverride || "" },
           commands: { start },
         })
@@ -93,7 +109,7 @@ export function DialogEditProject(props: { project: LocalProject; server: Server
       }
 
       serverSync().project.meta(props.project.worktree, {
-        name,
+        ...(workspace ? {} : { name }),
         icon: { color: store.color || undefined, override: store.iconOverride || undefined },
         commands: { start: start || undefined },
       })

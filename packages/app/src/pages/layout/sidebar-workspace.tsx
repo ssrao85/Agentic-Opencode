@@ -1,4 +1,4 @@
-import { useNavigate, useParams } from "@solidjs/router"
+import { useNavigate } from "@solidjs/router"
 import { createEffect, createMemo, For, Show, type Accessor, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createSortable } from "@thisbeyond/solid-dnd"
@@ -98,7 +98,7 @@ const WorkspaceHeader = (props: {
 }): JSX.Element => (
   <div class="flex items-center gap-1 min-w-0 flex-1">
     <div class="flex items-center justify-center shrink-0 size-6">
-      <Show when={props.busy()} fallback={<Icon name="branch" size="small" />}>
+      <Show when={props.busy()} fallback={<Icon name="folder" size="small" />}>
         <Spinner class="size-[15px]" />
       </Show>
     </div>
@@ -108,28 +108,32 @@ const WorkspaceHeader = (props: {
     <Show
       when={!props.local()}
       fallback={
-        <span class="text-14-medium text-text-base min-w-0 truncate">
-          {props.branch() ?? getFilename(props.directory)}
-        </span>
+        <Tooltip value={props.branch() ?? getFilename(props.directory)} placement="right" class="min-w-0 flex-1">
+          <span class="block text-14-medium text-text-base min-w-0 truncate">
+            {props.branch() ?? getFilename(props.directory)}
+          </span>
+        </Tooltip>
       }
     >
-      <props.InlineEditor
-        id={`workspace:${props.directory}`}
-        value={props.workspaceValue}
-        onSave={(next) => {
-          const trimmed = next.trim()
-          if (!trimmed) return
-          props.renameWorkspace(props.directory, trimmed, props.projectId, props.branch())
-          props.setEditor("value", props.workspaceValue())
-        }}
-        class="text-14-medium text-text-base min-w-0 truncate"
-        displayClass="text-14-medium text-text-base min-w-0 truncate"
-        editing={props.workspaceEditActive()}
-        stopPropagation={false}
-        openOnDblClick={false}
-      />
+      <Tooltip value={props.workspaceValue()} placement="right" class="min-w-0 flex-1">
+        <props.InlineEditor
+          id={`workspace:${props.directory}`}
+          value={props.workspaceValue}
+          onSave={(next) => {
+            const trimmed = next.trim()
+            if (!trimmed) return
+            props.renameWorkspace(props.directory, trimmed, props.projectId, props.branch())
+            props.setEditor("value", props.workspaceValue())
+          }}
+          class="text-14-medium text-text-base min-w-0 truncate"
+          displayClass="text-14-medium text-text-base min-w-0 truncate"
+          editing={props.workspaceEditActive()}
+          stopPropagation={false}
+          openOnDblClick={false}
+        />
+      </Tooltip>
     </Show>
-    <div class="flex items-center justify-center shrink-0 overflow-hidden w-0 opacity-0 transition-all duration-200 group-hover/workspace:w-3.5 group-hover/workspace:opacity-100 group-focus-within/workspace:w-3.5 group-focus-within/workspace:opacity-100">
+    <div class="flex size-3.5 shrink-0 items-center justify-center">
       <Icon name={props.open() ? "chevron-down" : "chevron-right"} size="small" class="text-icon-base" />
     </div>
   </div>
@@ -157,8 +161,8 @@ const WorkspaceActions = (props: {
   <div
     class="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 transition-opacity"
     classList={{
-      "opacity-100 pointer-events-auto": props.menuOpen(),
-      "opacity-0 pointer-events-none": !props.menuOpen(),
+      "opacity-100 pointer-events-auto": props.menuOpen() || props.touch(),
+      "opacity-0 pointer-events-none": !props.menuOpen() && !props.touch(),
       "group-hover/workspace:opacity-100 group-hover/workspace:pointer-events-auto": true,
       "group-focus-within/workspace:opacity-100 group-focus-within/workspace:pointer-events-auto": true,
     }}
@@ -269,6 +273,7 @@ const WorkspaceSessionList = (props: {
           clearHoverProjectSoon={props.ctx.clearHoverProjectSoon}
           prefetchSession={props.ctx.prefetchSession}
           archiveSession={props.ctx.archiveSession}
+          showTooltip
         />
       )}
     </For>
@@ -298,7 +303,6 @@ export const SortableWorkspace = (props: {
   mobile?: boolean
 }): JSX.Element => {
   const navigate = useNavigate()
-  const params = useParams()
   const serverSync = useServerSync()
   const queryOptions = useQueryOptions()
   const language = useLanguage()
@@ -325,7 +329,7 @@ export const SortableWorkspace = (props: {
   const busy = createMemo(() => props.ctx.isBusy(props.directory))
   const loading = () => fetching() > 0 && count() === 0
   const touch = createMediaQuery("(hover: none)")
-  const showNew = createMemo(() => !loading() && (touch() || count() === 0 || (active() && !params.id)))
+  const showNew = createMemo(() => !loading())
   const loadMore = async () => {
     setWorkspaceStore("limit", (limit) => (limit ?? 0) + 5)
     await serverSync().project.loadSessions(props.directory)
@@ -358,6 +362,7 @@ export const SortableWorkspace = (props: {
   createEffect(() => {
     if (!boot()) return
     serverSync().child(props.directory, { bootstrap: true })
+    void serverSync().project.loadSessions(props.directory)
   })
 
   return (
@@ -383,9 +388,12 @@ export const SortableWorkspace = (props: {
                   <Collapsible.Trigger
                     class={`flex items-center justify-between w-full pl-2 py-1.5 rounded-md hover:bg-surface-raised-base-hover transition-[padding] duration-200 ${
                       menu.open ? "pr-16" : "pr-2"
-                    } group-hover/workspace:pr-16 group-focus-within/workspace:pr-16`}
+                    } group-hover/workspace:pr-16 group-focus-within/workspace:pr-16 ${
+                      active() ? "bg-surface-base-active shadow-xs-border-base" : ""
+                    }`}
                     data-action="workspace-toggle"
                     data-workspace={base64Encode(props.directory)}
+                    aria-current={active() ? "page" : undefined}
                   >
                     {header()}
                   </Collapsible.Trigger>
@@ -445,6 +453,7 @@ export const LocalWorkspace = (props: {
   project: LocalProject
   sortNow: Accessor<number>
   mobile?: boolean
+  nested?: boolean
 }): JSX.Element => {
   const serverSync = useServerSync()
   const queryOptions = useQueryOptions()
@@ -464,16 +473,26 @@ export const LocalWorkspace = (props: {
     await serverSync().project.loadSessions(props.project.worktree)
   }
 
+  createEffect(() => {
+    void serverSync().project.loadSessions(props.project.worktree)
+  })
+
   return (
     <div
-      ref={(el) => props.ctx.setScrollContainerRef(el, props.mobile)}
-      class="size-full flex flex-col py-2 overflow-y-auto no-scrollbar [overflow-anchor:none]"
+      ref={(el) => {
+        if (props.nested) return
+        props.ctx.setScrollContainerRef(el, props.mobile)
+      }}
+      classList={{
+        "flex flex-col py-1 [overflow-anchor:none]": true,
+        "size-full overflow-y-auto no-scrollbar": !props.nested,
+      }}
     >
       <WorkspaceSessionList
         slug={slug}
         mobile={props.mobile}
         ctx={props.ctx}
-        showNew={() => false}
+        showNew={() => !loading()}
         loading={loading}
         sessions={sessions}
         hasMore={hasMore}

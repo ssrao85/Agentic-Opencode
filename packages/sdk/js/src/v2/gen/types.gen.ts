@@ -78,6 +78,7 @@ export type Event =
   | EventCommandExecuted
   | EventProjectUpdated
   | EventManagedWorkspaceCreated
+  | EventManagedWorkspaceUpdated
   | EventManagedWorkspaceDeleted
   | EventSessionStatus
   | EventSessionIdle
@@ -1519,6 +1520,19 @@ export type GlobalEvent = {
     | {
         id: string
         type: "managed.workspace.created"
+        properties: {
+          id: string
+          directory: string
+          name?: string
+          time: {
+            created: number
+            updated: number
+          }
+        }
+      }
+    | {
+        id: string
+        type: "managed.workspace.updated"
         properties: {
           id: string
           directory: string
@@ -5092,6 +5106,20 @@ export type EventManagedWorkspaceCreated = {
   }
 }
 
+export type EventManagedWorkspaceUpdated = {
+  id: string
+  type: "managed.workspace.updated"
+  properties: {
+    id: string
+    directory: string
+    name?: string
+    time: {
+      created: number
+      updated: number
+    }
+  }
+}
+
 export type EventManagedWorkspaceDeleted = {
   id: string
   type: "managed.workspace.deleted"
@@ -7048,6 +7076,42 @@ export type ProjectDeleteManagedResponses = {
 }
 
 export type ProjectDeleteManagedResponse = ProjectDeleteManagedResponses[keyof ProjectDeleteManagedResponses]
+
+export type ProjectUpdateManagedData = {
+  body?: {
+    name: string
+  }
+  path: {
+    workspaceID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/project/managed/{workspaceID}"
+}
+
+export type ProjectUpdateManagedErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type ProjectUpdateManagedError = ProjectUpdateManagedErrors[keyof ProjectUpdateManagedErrors]
+
+export type ProjectUpdateManagedResponses = {
+  /**
+   * Updated managed workspace
+   */
+  200: ManagedWorkspace
+}
+
+export type ProjectUpdateManagedResponse = ProjectUpdateManagedResponses[keyof ProjectUpdateManagedResponses]
 
 export type ProjectCurrentData = {
   body?: never

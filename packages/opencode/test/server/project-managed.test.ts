@@ -24,6 +24,7 @@ const it = testEffect(Layer.mergeAll(FSUtil.defaultLayer, Snapshot.defaultLayer,
 type ManagedWorkspace = {
   id: string
   directory: string
+  name?: string
   time: { created: number; updated: number }
 }
 
@@ -101,17 +102,34 @@ describe("managed project workspaces", () => {
       const session = yield* json<SessionInfo>(sessionResponse)
       expect(session.directory).toBe(created.directory)
 
+      const updateResponse = yield* requestInDirectory(`/project/managed/${created.id}`, created.directory, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Renamed workspace" }),
+      })
+      expect(updateResponse.status).toBe(200)
+      const updated = yield* json<ManagedWorkspace>(updateResponse)
+      expect(updated.name).toBe("Renamed workspace")
+
       const listed = yield* requestInDirectory("/project/managed", test.directory)
-      expect((yield* json<ManagedWorkspace[]>(listed)).map((item) => item.directory)).toEqual([
-        created.directory,
-        existing,
-      ])
+      const workspaces = yield* json<ManagedWorkspace[]>(listed)
+      expect(workspaces.map((item) => item.directory)).toEqual([created.directory, existing])
+      expect(workspaces.find((item) => item.id === created.id)?.name).toBe("Renamed workspace")
       expect(
         events.seen.some(
           (event) =>
             event.directory === "global" &&
             event.payload.type === "managed.workspace.created" &&
             event.payload.properties.directory === created.directory,
+        ),
+      ).toBe(true)
+      expect(
+        events.seen.some(
+          (event) =>
+            event.directory === "global" &&
+            event.payload.type === "managed.workspace.updated" &&
+            event.payload.properties.id === created.id &&
+            event.payload.properties.name === "Renamed workspace",
         ),
       ).toBe(true)
 
