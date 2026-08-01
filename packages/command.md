@@ -24,7 +24,7 @@ bun install
 
 docker build \
   -f packages/opencode/Dockerfile \
-  -t opencode-local-21 \
+  -t opencode-local-23 \
   packages/opencode
 ```
 
@@ -97,6 +97,7 @@ docker run --rm -it \
 
 
 docker run --rm -it \
+--add-host=host.docker.internal:host-gateway \
   --user 1001:0 \
   -p 3000:3000 \
   -e OPENCODE_DB="opencode-feature-Auto-worksapce-path.db" \
@@ -111,6 +112,9 @@ docker run --rm -it \
   -e OPENCODE_SERVER_MODE="serve" \
   -e GLOBAL_SKILLS_DIRETORY_SOURCE="/global-skills" \
   -e GLOBAL_SKILLS_DIRETORY_DESTINATION="/.config/opencode/skills" \
+  -e OPENCODE_PRINT_LOGS="1" \
+  -e OPENCODE_LOG_LEVEL="DEBUG" \
+  -e OPENCODE_CLUSTER_DEBUG="1" \
   -v /home/pragyan/opencode-test/all-workspaces:/all-workspaces \
   -v /home/pragyan/opencode-test/.local:/.local \
   -v /home/pragyan/opencode-test/.cache:/.cache \

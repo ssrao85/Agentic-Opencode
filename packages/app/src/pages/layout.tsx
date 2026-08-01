@@ -1498,20 +1498,17 @@ export default function Layout(props: ParentProps) {
     })
   }
 
-  async function createProject() {
-    const created = await serverSDK()
-      .client.project.create()
-      .then((x) => x.data)
-      .catch((err) => {
-        showToast({
-          title: language.t("workspace.create.failed.title"),
-          description: errorMessage(err, language.t("common.requestFailed")),
-        })
-        return undefined
-      })
-
-    if (!created?.directory) return
-    return openProject(created.directory)
+  function createProject() {
+    const conn = server.current
+    if (!conn) return
+    void import("@/components/dialog-create-workspace").then((component) => {
+      dialog.show(() => (
+        <component.DialogCreateWorkspace
+          server={conn}
+          onCreated={(workspace) => void openProject(workspace.directory)}
+        />
+      ))
+    })
   }
 
   function managedWorkspace(project: LocalProject | undefined) {

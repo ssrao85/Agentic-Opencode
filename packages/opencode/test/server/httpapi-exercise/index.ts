@@ -182,12 +182,14 @@ const scenarios: Scenario[] = [
   http.protected
     .post("/project", "project.create")
     .mutating()
+    .at((ctx) => ({ path: "/project", headers: ctx.headers(), body: { name: "httpapi created workspace" } }))
     .json(200, (body) => {
       object(body)
       check(typeof body.id === "string", "project create should return a managed workspace id")
       check(typeof body.directory === "string", "project create should return a directory")
+      check(body.name === "httpapi created workspace", "project create should return the requested name")
       check(path.dirname(body.directory) === exerciseWorkspaceRoot, "project should be created in the workspace root")
-      check(path.basename(body.directory).length === 36, "project directory should use a UUID")
+      check(path.basename(body.directory) === body.id, "project directory should use the managed workspace id")
       object(body.time)
       check(typeof body.time.created === "number", "project create should return creation time")
     }),

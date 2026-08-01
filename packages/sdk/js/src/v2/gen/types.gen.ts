@@ -2518,6 +2518,12 @@ export type ManagedWorkspace = {
   }
 }
 
+export type ConflictError = {
+  _tag: "ConflictError"
+  message: string
+  resource?: string
+}
+
 export type ManagedWorkspaceRoot = {
   directory: string
 }
@@ -2801,12 +2807,6 @@ export type SessionNotFoundError = {
   _tag: "SessionNotFoundError"
   sessionID: string
   message: string
-}
-
-export type ConflictError = {
-  _tag: "ConflictError"
-  message: string
-  resource?: string
 }
 
 export type ServiceUnavailableError = {
@@ -6932,7 +6932,9 @@ export type ProjectListResponses = {
 export type ProjectListResponse = ProjectListResponses[keyof ProjectListResponses]
 
 export type ProjectCreateData = {
-  body?: never
+  body?: {
+    name: string
+  }
   path?: never
   query?: {
     directory?: string
@@ -6943,9 +6945,13 @@ export type ProjectCreateData = {
 
 export type ProjectCreateErrors = {
   /**
-   * Bad request
+   * BadRequest | InvalidRequestError
    */
-  400: BadRequestError
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * ConflictError
+   */
+  409: ConflictError
 }
 
 export type ProjectCreateError = ProjectCreateErrors[keyof ProjectCreateErrors]
@@ -7100,6 +7106,10 @@ export type ProjectUpdateManagedErrors = {
    * NotFoundError
    */
   404: NotFoundError
+  /**
+   * ConflictError
+   */
+  409: ConflictError
 }
 
 export type ProjectUpdateManagedError = ProjectUpdateManagedErrors[keyof ProjectUpdateManagedErrors]

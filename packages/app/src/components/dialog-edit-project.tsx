@@ -14,6 +14,7 @@ import { getProjectAvatarSource } from "@/pages/layout/helpers"
 import { ServerConnection } from "@/context/server"
 import { useGlobal } from "@/context/global"
 import { pathKey } from "@/utils/path-key"
+import { formatServerError, serverErrorStatus } from "@/utils/server-errors"
 
 const AVATAR_COLOR_KEYS = ["pink", "mint", "orange", "purple", "cyan", "lime"] as const
 
@@ -35,6 +36,7 @@ export function DialogEditProject(props: { project: LocalProject; server: Server
 
   const [store, setStore] = createStore({
     name: defaultName(),
+    nameError: "",
     color: props.project.icon?.color,
     iconOverride: props.project.icon?.override,
     startup: props.project.commands?.start ?? "",
@@ -82,9 +84,9 @@ export function DialogEditProject(props: { project: LocalProject; server: Server
 
   const saveMutation = useMutation(() => ({
     mutationFn: async () => {
-      const name = store.name.trim() === folderName() ? "" : store.name.trim()
       const start = store.startup.trim()
       const workspace = managedWorkspace()
+      const name = workspace || store.name.trim() !== folderName() ? store.name.trim() : ""
 
       if (workspace) {
         await serverSDK().client.project.updateManaged({
@@ -115,11 +117,22 @@ export function DialogEditProject(props: { project: LocalProject; server: Server
       })
       dialog.close()
     },
+    onError: (error) => {
+      if (serverErrorStatus(error) === 409) {
+        setStore("nameError", language.t("dialog.workspace.create.nameConflict"))
+        return
+      }
+      setStore("nameError", formatServerError(error, language.t, language.t("common.requestFailed")))
+    },
   }))
 
   function handleSubmit(e: SubmitEvent) {
     e.preventDefault()
     if (saveMutation.isPending) return
+    if (managedWorkspace() && !store.name.trim()) {
+      setStore("nameError", language.t("dialog.workspace.create.nameRequired"))
+      return
+    }
     saveMutation.mutate()
   }
 
@@ -133,7 +146,12 @@ export function DialogEditProject(props: { project: LocalProject; server: Server
             label={language.t("dialog.project.edit.name")}
             placeholder={folderName()}
             value={store.name}
-            onChange={(v) => setStore("name", v)}
+            validationState={store.nameError ? "invalid" : undefined}
+            error={store.nameError}
+            onChange={(v) => {
+              setStore("name", v)
+              if (store.nameError) setStore("nameError", "")
+            }}
           />
 
           <div class="flex flex-col gap-2">

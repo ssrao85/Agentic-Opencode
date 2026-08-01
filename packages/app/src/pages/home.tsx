@@ -30,7 +30,6 @@ import { useNotification } from "@/context/notification"
 import {
   closeHomeProject,
   displayName,
-  errorMessage,
   getProjectAvatarSource,
   homeProjectNavigation,
   type HomeProjectSelection,
@@ -47,7 +46,6 @@ import { useSettings } from "@/context/settings"
 import { ServerRowMenu } from "@/components/server/server-row-menu"
 import { ServerHealthIndicator } from "@/components/server/server-row"
 import { type ServerHealth } from "@/utils/server-health"
-import { showToast } from "@/utils/toast"
 
 const HOME_SESSION_LIMIT = 64
 const HOME_ROW_LAYOUT =
@@ -319,21 +317,15 @@ function HomeDesign() {
     navigateOnServer(conn, `/${base64Encode(session.directory)}/session/${session.id}`)
   }
 
-  async function createProject(conn: ServerConnection.Any) {
-    const created = await global
-      .createServerCtx(conn)
-      .sdk.client.project.create()
-      .then((x) => x.data)
-      .catch((err) => {
-        showToast({
-          title: language.t("workspace.create.failed.title"),
-          description: errorMessage(err, language.t("common.requestFailed")),
-        })
-        return undefined
-      })
-
-    if (!created?.directory) return
-    addProjects(conn, [created.directory])
+  function createProject(conn: ServerConnection.Any) {
+    void import("@/components/dialog-create-workspace").then((component) => {
+      dialog.show(() => (
+        <component.DialogCreateWorkspace
+          server={conn}
+          onCreated={(workspace) => addProjects(conn, [workspace.directory])}
+        />
+      ))
+    })
   }
 
   function openSettings() {
@@ -351,7 +343,7 @@ function HomeDesign() {
           focusServer={focusServer}
           selectProject={selectProject}
           openNewSession={openProjectNewSession}
-          createProject={(conn) => void createProject(conn)}
+          createProject={createProject}
           editProject={editProject}
           closeProject={(conn, directory) => {
             const next = closeHomeProject(

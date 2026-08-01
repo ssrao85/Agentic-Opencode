@@ -2,7 +2,7 @@ import { Project } from "@/project/project"
 import { ProjectV2 } from "@opencode-ai/core/project"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
-import { ApiNotFoundError, ProjectNotFoundError } from "../errors"
+import { ApiNotFoundError, ConflictError, InvalidRequestError, ProjectNotFoundError } from "../errors"
 import { Authorization } from "../middleware/authorization"
 import { InstanceContextMiddleware } from "../middleware/instance-context"
 import { WorkspaceRoutingMiddleware, WorkspaceRoutingQuery } from "../middleware/workspace-routing"
@@ -15,6 +15,9 @@ const UpdatePayload = Schema.Struct({
   commands: Schema.optional(Project.Info.fields.commands),
 })
 const ManagedWorkspaceUpdatePayload = Schema.Struct({
+  name: Schema.String,
+})
+const ManagedWorkspaceCreatePayload = Schema.Struct({
   name: Schema.String,
 })
 
@@ -34,12 +37,14 @@ export const ProjectApi = HttpApi.make("project")
         ),
         HttpApiEndpoint.post("create", root, {
           query: WorkspaceRoutingQuery,
+          payload: ManagedWorkspaceCreatePayload,
           success: described(Project.ManagedWorkspace, "Created managed workspace"),
+          error: [HttpApiError.BadRequest, InvalidRequestError, ConflictError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "project.create",
             summary: "Create a project",
-            description: "Create a project directory in the managed workspace root.",
+            description: "Create a named project directory in the managed workspace root.",
           }),
         ),
         HttpApiEndpoint.get("managed", `${root}/managed`, {
@@ -89,7 +94,7 @@ export const ProjectApi = HttpApi.make("project")
           query: WorkspaceRoutingQuery,
           payload: ManagedWorkspaceUpdatePayload,
           success: described(Project.ManagedWorkspace, "Updated managed workspace"),
-          error: [HttpApiError.BadRequest, ApiNotFoundError],
+          error: [HttpApiError.BadRequest, InvalidRequestError, ConflictError, ApiNotFoundError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "project.updateManaged",

@@ -422,6 +422,17 @@ export const dict = {
   "dialog.project.edit.worktree.startup.description": "Runs after creating a new workspace (worktree).",
   "dialog.project.edit.worktree.startup.placeholder": "e.g. bun install",
 
+  "dialog.workspace.create.title": "Create workspace",
+  "dialog.workspace.create.name": "Name",
+  "dialog.workspace.create.namePlaceholder": "My workspace",
+  "dialog.workspace.create.nameDescription": "Names must be unique on this server.",
+  "dialog.workspace.create.nameRequired": "Enter a workspace name.",
+  "dialog.workspace.create.nameTooLong": "Use 80 characters or fewer.",
+  "dialog.workspace.create.nameConflict": "A workspace with this name already exists.",
+  "dialog.workspace.create.nameInvalid": "Enter a valid workspace name.",
+  "dialog.workspace.create.create": "Create workspace",
+  "dialog.workspace.create.creating": "Creating...",
+
   "dialog.releaseNotes.action.getStarted": "Get started",
   "dialog.releaseNotes.action.next": "Next",
   "dialog.releaseNotes.action.hideFuture": "Don't show these in the future",
