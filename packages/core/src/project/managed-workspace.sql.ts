@@ -7,8 +7,12 @@ export const ManagedWorkspaceTable = sqliteTable(
     id: text().primaryKey(),
     directory: DatabasePath.absoluteColumn().notNull(),
     name: text(),
+    name_key: text(),
     time_created: integer().notNull(),
     time_updated: integer().notNull(),
   },
-  (table) => [uniqueIndex("managed_workspace_directory_idx").on(table.directory)],
+  (table) => [
+    uniqueIndex("managed_workspace_directory_idx").on(table.directory),
+    uniqueIndex("managed_workspace_name_key_idx").on(table.name_key),
+  ],
 )

@@ -5,7 +5,7 @@ import { ProjectV2 } from "@opencode-ai/core/project"
 import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "../api"
-import { notFound, ProjectNotFoundError } from "../errors"
+import { ConflictError, InvalidRequestError, notFound, ProjectNotFoundError } from "../errors"
 import { markInstanceForReload } from "../lifecycle"
 
 export const projectHandlers = HttpApiBuilder.group(InstanceHttpApi, "project", (handlers) =>
@@ -18,8 +18,25 @@ export const projectHandlers = HttpApiBuilder.group(InstanceHttpApi, "project", 
       return yield* svc.list()
     })
 
-    const create = Effect.fn("ProjectHttpApi.create")(function* () {
-      return yield* svc.createManaged()
+    const create = Effect.fn("ProjectHttpApi.create")(function* (ctx: { payload: { name: string } }) {
+      return yield* svc.createManaged({ name: ctx.payload.name }).pipe(
+        Effect.catchTag("Project.ManagedWorkspaceNameInvalidError", (error) =>
+          Effect.fail(
+            new InvalidRequestError({
+              message: managedWorkspaceNameInvalidMessage(error.reason),
+              field: "name",
+            }),
+          ),
+        ),
+        Effect.catchTag("Project.ManagedWorkspaceNameConflictError", (error) =>
+          Effect.fail(
+            new ConflictError({
+              message: `A workspace named "${error.name}" already exists.`,
+              resource: "managed_workspace_name",
+            }),
+          ),
+        ),
+      )
     })
 
     const managed = Effect.fn("ProjectHttpApi.managed")(function* () {
@@ -28,6 +45,10 @@ export const projectHandlers = HttpApiBuilder.group(InstanceHttpApi, "project", 
 
     const managedRoot = Effect.fn("ProjectHttpApi.managedRoot")(function* () {
       return yield* svc.managedRoot()
+    })
+
+    const managedStorage = Effect.fn("ProjectHttpApi.managedStorage")(function* () {
+      return yield* svc.managedStorage()
     })
 
     const deleteManaged = Effect.fn("ProjectHttpApi.deleteManaged")(function* (ctx: {
@@ -52,6 +73,33 @@ export const projectHandlers = HttpApiBuilder.group(InstanceHttpApi, "project", 
           Effect.fail(notFound(`Managed workspace not found: ${error.workspaceID}`)),
         ),
         Effect.catchTag("Project.ManagedWorkspaceUnsafePathError", () => Effect.fail(new HttpApiError.BadRequest({}))),
+      )
+    })
+
+    const updateManaged = Effect.fn("ProjectHttpApi.updateManaged")(function* (ctx: {
+      params: { workspaceID: string }
+      payload: { name: string }
+    }) {
+      return yield* svc.updateManaged({ workspaceID: ctx.params.workspaceID, name: ctx.payload.name }).pipe(
+        Effect.catchTag("Project.ManagedWorkspaceNotFoundError", (error) =>
+          Effect.fail(notFound(`Managed workspace not found: ${error.workspaceID}`)),
+        ),
+        Effect.catchTag("Project.ManagedWorkspaceNameInvalidError", (error) =>
+          Effect.fail(
+            new InvalidRequestError({
+              message: managedWorkspaceNameInvalidMessage(error.reason),
+              field: "name",
+            }),
+          ),
+        ),
+        Effect.catchTag("Project.ManagedWorkspaceNameConflictError", (error) =>
+          Effect.fail(
+            new ConflictError({
+              message: `A workspace named "${error.name}" already exists.`,
+              resource: "managed_workspace_name",
+            }),
+          ),
+        ),
       )
     })
 
@@ -97,10 +145,18 @@ export const projectHandlers = HttpApiBuilder.group(InstanceHttpApi, "project", 
       .handle("create", create)
       .handle("managed", managed)
       .handle("managedRoot", managedRoot)
+      .handle("managedStorage", managedStorage)
       .handle("deleteManaged", deleteManaged)
+      .handle("updateManaged", updateManaged)
       .handle("current", current)
       .handle("initGit", initGit)
       .handle("update", update)
       .handle("directories", directories)
   }),
 )
+
+function managedWorkspaceNameInvalidMessage(reason: "empty" | "too_long" | "control_character") {
+  if (reason === "empty") return "Workspace name is required."
+  if (reason === "too_long") return "Workspace name must be 80 characters or fewer."
+  return "Workspace name cannot contain control characters."
+}

@@ -146,7 +146,11 @@ import type {
   ProjectManagedResponses,
   ProjectManagedRootErrors,
   ProjectManagedRootResponses,
+  ProjectManagedStorageErrors,
+  ProjectManagedStorageResponses,
   ProjectUpdateErrors,
+  ProjectUpdateManagedErrors,
+  ProjectUpdateManagedResponses,
   ProjectUpdateResponses,
   Prompt,
   ProviderAuthErrors,
@@ -2576,12 +2580,13 @@ export class Project extends HeyApiClient {
   /**
    * Create a project
    *
-   * Create a project directory in the managed workspace root.
+   * Create a named project directory in the managed workspace root.
    */
   public create<ThrowOnError extends boolean = false>(
     parameters?: {
       directory?: string
       workspace?: string
+      name?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -2592,6 +2597,7 @@ export class Project extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "body", key: "name" },
           ],
         },
       ],
@@ -2600,6 +2606,11 @@ export class Project extends HeyApiClient {
       url: "/project",
       ...options,
       ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 
@@ -2664,6 +2675,40 @@ export class Project extends HeyApiClient {
   }
 
   /**
+   * Get managed workspace storage
+   *
+   * Get filesystem storage capacity for the configured managed workspace path.
+   */
+  public managedStorage<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      ProjectManagedStorageResponses,
+      ProjectManagedStorageErrors,
+      ThrowOnError
+    >({
+      url: "/project/managed/storage",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
    * Delete managed workspace
    *
    * Delete a shared managed workspace, its directory, and its sessions.
@@ -2696,6 +2741,49 @@ export class Project extends HeyApiClient {
       url: "/project/managed/{workspaceID}",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Update managed workspace
+   *
+   * Update properties stored for a server-managed workspace.
+   */
+  public updateManaged<ThrowOnError extends boolean = false>(
+    parameters: {
+      workspaceID: string
+      directory?: string
+      workspace?: string
+      name?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "workspaceID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "name" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).patch<
+      ProjectUpdateManagedResponses,
+      ProjectUpdateManagedErrors,
+      ThrowOnError
+    >({
+      url: "/project/managed/{workspaceID}",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 

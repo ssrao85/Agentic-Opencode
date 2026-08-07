@@ -11,8 +11,9 @@ import { GlobalBus } from "@/bus/global"
 import { which } from "@opencode-ai/core/util/which"
 import { Command } from "@/command"
 import { InstanceState } from "@/effect/instance-state"
-import { Effect, Layer, Scope, Context, Stream, Types, Schema } from "effect"
+import { Cause, Effect, Layer, Scope, Context, Stream, Types, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
+import { isSqlError } from "effect/unstable/sql/SqlError"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { AppProcess } from "@opencode-ai/core/process"
 import { ProjectV2 } from "@opencode-ai/core/project"
@@ -23,8 +24,14 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { EventV2 } from "@opencode-ai/core/event"
 import path from "path"
+import { statfs } from "node:fs/promises"
 
 const ProjectVcs = Schema.Literal("git")
+const ManagedStorageState = Schema.Union([
+  Schema.Literal("healthy"),
+  Schema.Literal("warning"),
+  Schema.Literal("critical"),
+])
 
 const ProjectIcon = Schema.Struct({
   url: optionalOmitUndefined(Schema.String),
@@ -60,6 +67,19 @@ export const ManagedWorkspaceRoot = Schema.Struct({
 }).annotate({ identifier: "ManagedWorkspaceRoot" })
 export type ManagedWorkspaceRoot = Schema.Schema.Type<typeof ManagedWorkspaceRoot>
 
+export const ManagedStorage = Schema.Struct({
+  total: NonNegativeInt,
+  used: NonNegativeInt,
+  available: NonNegativeInt,
+  remaining: NonNegativeInt,
+  usedPercent: Schema.Finite,
+  remainingPercent: Schema.Finite,
+  state: ManagedStorageState,
+  updatedAt: NonNegativeInt,
+  refreshIntervalMs: NonNegativeInt,
+}).annotate({ identifier: "ManagedStorage" })
+export type ManagedStorage = Types.DeepMutable<Schema.Schema.Type<typeof ManagedStorage>>
+
 export const Info = Schema.Struct({
   id: ProjectV2.ID,
   worktree: Schema.String,
@@ -78,6 +98,7 @@ export const Event = {
 
 export const ManagedWorkspaceEvent = {
   Created: EventV2.define({ type: "managed.workspace.created", schema: ManagedWorkspace.fields }),
+  Updated: EventV2.define({ type: "managed.workspace.updated", schema: ManagedWorkspace.fields }),
   Deleted: EventV2.define({ type: "managed.workspace.deleted", schema: ManagedWorkspace.fields }),
 }
 
@@ -121,6 +142,33 @@ function managedWorkspaceFromRow(row: ManagedWorkspaceRow): ManagedWorkspace {
   }
 }
 
+const MANAGED_WORKSPACE_NAME_MAX_LENGTH = 80
+
+function managedWorkspaceNameKey(value: string) {
+  return value.normalize("NFKC").trim().toLowerCase()
+}
+
+function parseManagedWorkspaceName(
+  value: string,
+):
+  | { name: string; key: string; error?: never }
+  | { name?: never; key?: never; error: ManagedWorkspaceNameInvalidError } {
+  const name = value.normalize("NFKC").trim()
+  if (!name) return { error: new ManagedWorkspaceNameInvalidError({ reason: "empty" }) }
+  if ([...name].length > MANAGED_WORKSPACE_NAME_MAX_LENGTH) {
+    return { error: new ManagedWorkspaceNameInvalidError({ reason: "too_long" }) }
+  }
+  if (/[\u0000-\u001f\u007f]/u.test(name)) {
+    return { error: new ManagedWorkspaceNameInvalidError({ reason: "control_character" }) }
+  }
+  return { name, key: managedWorkspaceNameKey(name) }
+}
+
+function isUniqueViolation(error: { cause: unknown }) {
+  const cause = Cause.isCause(error.cause) ? Cause.squash(error.cause) : error.cause
+  return isSqlError(cause) && cause.reason._tag === "UniqueViolation"
+}
+
 export const UpdateInput = Schema.Struct({
   projectID: ProjectV2.ID,
   name: Schema.optional(Schema.String),
@@ -144,6 +192,20 @@ export class ManagedWorkspaceNotFoundError extends Schema.TaggedErrorClass<Manag
   "Project.ManagedWorkspaceNotFoundError",
   {
     workspaceID: Schema.String,
+  },
+) {}
+
+export class ManagedWorkspaceNameInvalidError extends Schema.TaggedErrorClass<ManagedWorkspaceNameInvalidError>()(
+  "Project.ManagedWorkspaceNameInvalidError",
+  {
+    reason: Schema.Literals(["empty", "too_long", "control_character"]),
+  },
+) {}
+
+export class ManagedWorkspaceNameConflictError extends Schema.TaggedErrorClass<ManagedWorkspaceNameConflictError>()(
+  "Project.ManagedWorkspaceNameConflictError",
+  {
+    name: Schema.String,
   },
 ) {}
 
@@ -171,9 +233,19 @@ export interface Interface {
   readonly discover: (input: Info) => Effect.Effect<void>
   readonly list: () => Effect.Effect<Info[]>
   readonly managedRoot: () => Effect.Effect<ManagedWorkspaceRoot>
+  readonly managedStorage: () => Effect.Effect<ManagedStorage>
   readonly listManaged: () => Effect.Effect<ManagedWorkspace[]>
-  readonly createManaged: () => Effect.Effect<ManagedWorkspace>
+  readonly createManaged: (input: {
+    name: string
+  }) => Effect.Effect<ManagedWorkspace, ManagedWorkspaceNameInvalidError | ManagedWorkspaceNameConflictError>
   readonly getManaged: (workspaceID: string) => Effect.Effect<ManagedWorkspace | undefined>
+  readonly updateManaged: (input: {
+    workspaceID: string
+    name: string
+  }) => Effect.Effect<
+    ManagedWorkspace,
+    ManagedWorkspaceNotFoundError | ManagedWorkspaceNameInvalidError | ManagedWorkspaceNameConflictError
+  >
   readonly deleteManaged: (
     workspaceID: string,
   ) => Effect.Effect<ManagedWorkspace, ManagedWorkspaceNotFoundError | ManagedWorkspaceUnsafePathError>
@@ -189,6 +261,42 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@opencode/Project") {}
 
 type GitResult = { code: number; text: string; stderr: string }
+type ManagedStorageConfig = ReturnType<typeof managedStorageConfig>
+type ManagedStorageCache = {
+  key: string
+  expiresAt: number
+  value: ManagedStorage
+}
+
+function managedStorageConfig() {
+  return {
+    directory: FSUtil.resolve(Flag.WORKSPACE_PATH),
+    refreshIntervalMs: Math.max(1, Flag.STORAGE_REFRESH_INTERVAL_MS),
+    timeoutMs: Math.max(1, Flag.STORAGE_STAT_TIMEOUT_MS),
+    warningPercent: Flag.STORAGE_WARNING_PERCENT,
+    criticalPercent: Flag.STORAGE_CRITICAL_PERCENT,
+  }
+}
+
+function managedStorageCacheKey(input: ManagedStorageConfig) {
+  return [
+    input.directory,
+    input.refreshIntervalMs,
+    input.timeoutMs,
+    input.warningPercent,
+    input.criticalPercent,
+  ].join("\0")
+}
+
+function managedStorageCacheMs(input: ManagedStorageConfig) {
+  return Math.max(250, Math.min(1_000, input.refreshIntervalMs))
+}
+
+function managedStorageState(remainingPercent: number, input: ManagedStorageConfig) {
+  if (remainingPercent <= input.criticalPercent) return "critical" as const
+  if (remainingPercent <= input.warningPercent) return "warning" as const
+  return "healthy" as const
+}
 
 export const layer = Layer.effect(
   Service,
@@ -201,6 +309,7 @@ export const layer = Layer.effect(
     const events = yield* EventV2Bridge.Service
     const flags = yield* RuntimeFlags.Service
     const { db } = yield* Database.Service
+    let managedStorageCache: ManagedStorageCache | undefined
 
     const git = Effect.fnUntraced(
       function* (args: string[], opts?: { cwd?: string }) {
@@ -232,6 +341,14 @@ export const layer = Layer.effect(
         GlobalBus.emit("event", {
           directory: "global",
           payload: { type: ManagedWorkspaceEvent.Created.type, properties: data },
+        }),
+      )
+
+    const emitManagedUpdated = (data: ManagedWorkspace) =>
+      Effect.sync(() =>
+        GlobalBus.emit("event", {
+          directory: "global",
+          payload: { type: ManagedWorkspaceEvent.Updated.type, properties: data },
         }),
       )
 
@@ -445,6 +562,41 @@ export const layer = Layer.effect(
       return { directory: FSUtil.resolve(Flag.OPENCODE_WORKSPACE_ROOT) }
     })
 
+    const managedStorage = Effect.fn("Project.managedStorage")(function* () {
+      const config = managedStorageConfig()
+      const key = managedStorageCacheKey(config)
+      const now = Date.now()
+      if (managedStorageCache?.key === key && managedStorageCache.expiresAt > now) return managedStorageCache.value
+
+      const stats = yield* Effect.promise(() => statfs(config.directory)).pipe(
+        Effect.timeoutOrElse({
+          duration: config.timeoutMs,
+          orElse: () => Effect.die(new Error(`Storage stat timed out after ${config.timeoutMs}ms`)),
+        }),
+      )
+      const total = Math.max(0, Math.floor(stats.blocks * stats.bsize))
+      const remaining = Math.max(0, Math.floor(stats.bavail * stats.bsize))
+      const used = Math.max(0, total - remaining)
+      const remainingPercent = total === 0 ? 0 : (remaining / total) * 100
+      const result: ManagedStorage = {
+        total,
+        used,
+        available: remaining,
+        remaining,
+        usedPercent: total === 0 ? 0 : (used / total) * 100,
+        remainingPercent,
+        state: managedStorageState(remainingPercent, config),
+        updatedAt: now,
+        refreshIntervalMs: config.refreshIntervalMs,
+      }
+      managedStorageCache = {
+        key,
+        expiresAt: now + managedStorageCacheMs(config),
+        value: result,
+      }
+      return result
+    })
+
     const registerManaged = Effect.fn("Project.registerManaged")(function* (directory: string) {
       const now = Date.now()
       const row = yield* db
@@ -497,10 +649,66 @@ export const layer = Layer.effect(
       )
     })
 
-    const createManaged = Effect.fn("Project.createManaged")(function* () {
-      const directory = path.join(Flag.OPENCODE_WORKSPACE_ROOT, crypto.randomUUID())
-      yield* fs.ensureDir(directory).pipe(Effect.orDie)
-      const result = yield* registerManaged(directory)
+    const assertManagedWorkspaceNameAvailable = Effect.fn("Project.assertManagedWorkspaceNameAvailable")(
+      function* (input: { key: string; workspaceID?: string; name: string }) {
+        const rows = yield* db
+          .select({
+            id: ManagedWorkspaceTable.id,
+            name: ManagedWorkspaceTable.name,
+            name_key: ManagedWorkspaceTable.name_key,
+          })
+          .from(ManagedWorkspaceTable)
+          .all()
+          .pipe(Effect.orDie)
+        const conflict = rows.some(
+          (row) =>
+            row.id !== input.workspaceID &&
+            (row.name_key === input.key || (row.name !== null && managedWorkspaceNameKey(row.name) === input.key)),
+        )
+        if (conflict) return yield* new ManagedWorkspaceNameConflictError({ name: input.name })
+      },
+    )
+
+    const createManaged = Effect.fn("Project.createManaged")(function* (input: { name: string }) {
+      const parsed = parseManagedWorkspaceName(input.name)
+      if (parsed.error) return yield* parsed.error
+      yield* assertManagedWorkspaceNameAvailable(parsed)
+
+      const id = crypto.randomUUID()
+      const directory = path.join(Flag.OPENCODE_WORKSPACE_ROOT, id)
+      const now = Date.now()
+      const result = yield* db
+        .transaction((tx) =>
+          Effect.gen(function* () {
+            const row = yield* tx
+              .insert(ManagedWorkspaceTable)
+              .values({
+                id,
+                directory: AbsolutePath.make(FSUtil.resolve(directory)),
+                name: parsed.name,
+                name_key: parsed.key,
+                time_created: now,
+                time_updated: now,
+              })
+              .returning()
+              .get()
+            yield* fs.ensureDir(directory).pipe(Effect.orDie)
+            return managedWorkspaceFromRow(row)
+          }),
+        )
+        .pipe(
+          Effect.catchTag("EffectDrizzleQueryError", (error) =>
+            isUniqueViolation(error)
+              ? Effect.fail(new ManagedWorkspaceNameConflictError({ name: parsed.name }))
+              : Effect.die(error),
+          ),
+          Effect.catchTag("SqlError", (error) =>
+            error.reason._tag === "UniqueViolation"
+              ? Effect.fail(new ManagedWorkspaceNameConflictError({ name: parsed.name }))
+              : Effect.die(error),
+          ),
+          Effect.onError(() => fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore)),
+        )
       yield* emitManagedCreated(result)
       return result
     })
@@ -513,6 +721,35 @@ export const layer = Layer.effect(
         .get()
         .pipe(Effect.orDie)
       return row ? managedWorkspaceFromRow(row) : undefined
+    })
+
+    const updateManaged = Effect.fn("Project.updateManaged")(function* (input: {
+      workspaceID: string
+      name: string
+    }) {
+      const parsed = parseManagedWorkspaceName(input.name)
+      if (parsed.error) return yield* parsed.error
+      const existing = yield* getManaged(input.workspaceID)
+      if (!existing) return yield* new ManagedWorkspaceNotFoundError({ workspaceID: input.workspaceID })
+      yield* assertManagedWorkspaceNameAvailable({ ...parsed, workspaceID: input.workspaceID })
+
+      const row = yield* db
+        .update(ManagedWorkspaceTable)
+        .set({ name: parsed.name, name_key: parsed.key, time_updated: Date.now() })
+        .where(eq(ManagedWorkspaceTable.id, input.workspaceID))
+        .returning()
+        .get()
+        .pipe(
+          Effect.catchTag("EffectDrizzleQueryError", (error) =>
+            isUniqueViolation(error)
+              ? Effect.fail(new ManagedWorkspaceNameConflictError({ name: parsed.name }))
+              : Effect.die(error),
+          ),
+        )
+      if (!row) return yield* new ManagedWorkspaceNotFoundError({ workspaceID: input.workspaceID })
+      const data = managedWorkspaceFromRow(row)
+      yield* emitManagedUpdated(data)
+      return data
     })
 
     const deleteManaged = Effect.fn("Project.deleteManaged")(function* (workspaceID: string) {
@@ -647,9 +884,11 @@ export const layer = Layer.effect(
       discover,
       list,
       managedRoot,
+      managedStorage,
       listManaged,
       createManaged,
       getManaged,
+      updateManaged,
       deleteManaged,
       get,
       update,

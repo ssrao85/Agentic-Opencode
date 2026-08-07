@@ -14,6 +14,7 @@ import sessionMessageProjectionOrderMigration from "@opencode-ai/core/database/m
 import eventSourcedSessionInputMigration from "@opencode-ai/core/database/migration/20260604172448_event_sourced_session_input"
 import contextEpochAgentMigration from "@opencode-ai/core/database/migration/20260605042240_add_context_epoch_agent"
 import simplifyIntegrationCredentialsMigration from "@opencode-ai/core/database/migration/20260611192811_lush_chimera"
+import managedWorkspaceNameMigration from "@opencode-ai/core/database/migration/20260730231008_managed-workspace-name"
 import { ProjectV2 } from "@opencode-ai/core/project"
 import { ProjectTable } from "@opencode-ai/core/project/sql"
 import { AbsolutePath } from "@opencode-ai/core/schema"
@@ -146,6 +147,38 @@ describe("DatabaseMigration", () => {
         expect(yield* db.get(sql`SELECT connector_id, method_id, active FROM credential WHERE id = 'current'`)).toEqual(
           { connector_id: null, method_id: null, active: null },
         )
+      }),
+    )
+  })
+
+  test("normalizes legacy managed workspace names and resolves duplicates", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(
+          sql`CREATE TABLE managed_workspace (id text PRIMARY KEY, directory text NOT NULL, name text, time_created integer NOT NULL, time_updated integer NOT NULL)`,
+        )
+        yield* db.run(
+          sql`INSERT INTO managed_workspace (id, directory, name, time_created, time_updated) VALUES
+            ('first', '/workspaces/first', 'Demo', 1, 1),
+            ('second', '/workspaces/second', 'ＤＥＭＯ', 2, 2),
+            ('empty', '/workspaces/empty', '   ', 3, 3),
+            ('unnamed', '/workspaces/unnamed', NULL, 4, 4)`,
+        )
+
+        yield* DatabaseMigration.applyOnly(db, [managedWorkspaceNameMigration])
+
+        expect(yield* db.all(sql`SELECT id, name, name_key FROM managed_workspace ORDER BY time_created`)).toEqual([
+          { id: "first", name: "Demo", name_key: "demo" },
+          { id: "second", name: "DEMO (2)", name_key: "demo (2)" },
+          { id: "empty", name: null, name_key: null },
+          { id: "unnamed", name: null, name_key: null },
+        ])
+        expect(
+          yield* db.get(
+            sql`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'managed_workspace_name_key_idx'`,
+          ),
+        ).toEqual({ name: "managed_workspace_name_key_idx" })
       }),
     )
   })

@@ -7,6 +7,7 @@ import { createServerSdkContext } from "./server-sdk"
 import { createServerSyncContext } from "./server-sync"
 import { getOwner } from "solid-js/web"
 import { QueryClient } from "@tanstack/solid-query"
+import { mergeProjectMeta } from "./global-sync/project-meta"
 import type { ServerScope } from "@/utils/server-scope"
 import { pathKey } from "@/utils/path-key"
 
@@ -132,7 +133,6 @@ function createServerCtx(
       if (opened.has(workspace.directory)) continue
       projects.open(workspace.directory)
       opened.add(workspace.directory)
-      void sync.project.loadSessions(workspace.directory)
     }
   })
 
@@ -152,15 +152,15 @@ function createServerCtx(
     const metadata = projectID
       ? sync.data.project.find((x) => x.id === projectID)
       : sync.data.project.find((x) => x.worktree === project.worktree)
-
-    // Preserve local icon override from per-workspace localStorage cache (childStore.icon).
-    // Without this, different subdirectories of the same git repo would share the same
-    // icon from the database instead of using their individual overrides.
-    const base = { ...metadata, ...project }
-    if (childStore.icon) {
-      return { ...base, icon: { ...base.icon, override: childStore.icon } }
-    }
-    return base
+    return mergeProjectMeta({
+      project,
+      metadata,
+      local: childStore.projectMeta,
+      workspace: sync.data.managed_workspace.find(
+        (workspace) => pathKey(workspace.directory) === pathKey(project.worktree),
+      ),
+      icon: childStore.icon,
+    })
   }
 
   const projectsList = createMemo(() => projects.list().map(enrich))

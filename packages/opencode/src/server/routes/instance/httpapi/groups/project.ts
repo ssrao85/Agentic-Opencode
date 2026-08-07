@@ -2,7 +2,7 @@ import { Project } from "@/project/project"
 import { ProjectV2 } from "@opencode-ai/core/project"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
-import { ApiNotFoundError, ProjectNotFoundError } from "../errors"
+import { ApiNotFoundError, ConflictError, InvalidRequestError, ProjectNotFoundError } from "../errors"
 import { Authorization } from "../middleware/authorization"
 import { InstanceContextMiddleware } from "../middleware/instance-context"
 import { WorkspaceRoutingMiddleware, WorkspaceRoutingQuery } from "../middleware/workspace-routing"
@@ -13,6 +13,12 @@ const UpdatePayload = Schema.Struct({
   name: Schema.optional(Schema.String),
   icon: Schema.optional(Project.Info.fields.icon),
   commands: Schema.optional(Project.Info.fields.commands),
+})
+const ManagedWorkspaceUpdatePayload = Schema.Struct({
+  name: Schema.String,
+})
+const ManagedWorkspaceCreatePayload = Schema.Struct({
+  name: Schema.String,
 })
 
 export const ProjectApi = HttpApi.make("project")
@@ -31,12 +37,14 @@ export const ProjectApi = HttpApi.make("project")
         ),
         HttpApiEndpoint.post("create", root, {
           query: WorkspaceRoutingQuery,
+          payload: ManagedWorkspaceCreatePayload,
           success: described(Project.ManagedWorkspace, "Created managed workspace"),
+          error: [HttpApiError.BadRequest, InvalidRequestError, ConflictError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "project.create",
             summary: "Create a project",
-            description: "Create a project directory in the managed workspace root.",
+            description: "Create a named project directory in the managed workspace root.",
           }),
         ),
         HttpApiEndpoint.get("managed", `${root}/managed`, {
@@ -59,6 +67,16 @@ export const ProjectApi = HttpApi.make("project")
             description: "Get the root directory that contains server-managed workspaces.",
           }),
         ),
+        HttpApiEndpoint.get("managedStorage", `${root}/managed/storage`, {
+          query: WorkspaceRoutingQuery,
+          success: described(Project.ManagedStorage, "Managed workspace storage"),
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "project.managedStorage",
+            summary: "Get managed workspace storage",
+            description: "Get filesystem storage capacity for the configured managed workspace path.",
+          }),
+        ),
         HttpApiEndpoint.delete("deleteManaged", `${root}/managed/:workspaceID`, {
           params: { workspaceID: Schema.String },
           query: WorkspaceRoutingQuery,
@@ -69,6 +87,19 @@ export const ProjectApi = HttpApi.make("project")
             identifier: "project.deleteManaged",
             summary: "Delete managed workspace",
             description: "Delete a shared managed workspace, its directory, and its sessions.",
+          }),
+        ),
+        HttpApiEndpoint.patch("updateManaged", `${root}/managed/:workspaceID`, {
+          params: { workspaceID: Schema.String },
+          query: WorkspaceRoutingQuery,
+          payload: ManagedWorkspaceUpdatePayload,
+          success: described(Project.ManagedWorkspace, "Updated managed workspace"),
+          error: [HttpApiError.BadRequest, InvalidRequestError, ConflictError, ApiNotFoundError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "project.updateManaged",
+            summary: "Update managed workspace",
+            description: "Update properties stored for a server-managed workspace.",
           }),
         ),
         HttpApiEndpoint.get("current", `${root}/current`, {

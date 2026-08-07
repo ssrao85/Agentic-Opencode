@@ -16,6 +16,8 @@ import { createPathHelpers } from "./file/path"
 import type { ProjectAvatarVariant } from "@opencode-ai/ui/v2/project-avatar-v2"
 import { migrateLegacySessionStateKeys, ServerScope, SessionStateKey } from "@/utils/server-scope"
 import { createSessionKeyReader, ensureSessionKey, pruneSessionKeys } from "./layout-helpers"
+import { mergeProjectMeta } from "./global-sync/project-meta"
+import { pathKey } from "@/utils/path-key"
 
 export { createSessionKeyReader, ensureSessionKey, pruneSessionKeys }
 
@@ -414,15 +416,15 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       const metadata = projectID
         ? serverSync().data.project.find((x) => x.id === projectID)
         : serverSync().data.project.find((x) => x.worktree === project.worktree)
-
-      // Preserve local icon override from per-workspace localStorage cache (childStore.icon).
-      // Without this, different subdirectories of the same git repo would share the same
-      // icon from the database instead of using their individual overrides.
-      const base = { ...metadata, ...project }
-      if (childStore.icon) {
-        return { ...base, icon: { ...base.icon, override: childStore.icon } }
-      }
-      return base
+      return mergeProjectMeta({
+        project,
+        metadata,
+        local: childStore.projectMeta,
+        workspace: serverSync().data.managed_workspace.find(
+          (workspace) => pathKey(workspace.directory) === pathKey(project.worktree),
+        ),
+        icon: childStore.icon,
+      })
     }
 
     const roots = createMemo(() => {
@@ -552,11 +554,12 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         sessionFrame = undefined
         sessionTimer = window.setTimeout(() => {
           sessionTimer = undefined
-          void Promise.all(
-            server.projects.list().map((project) => {
-              return serverSync().project.loadSessions(project.worktree)
-            }),
-          )
+          const current = route()
+          const directory =
+            current.type === "dir-new-sesssion" || current.type === "session"
+              ? rootFor(current.dir)
+              : (server.projects.last() ?? server.projects.list()[0]?.worktree)
+          if (directory) void serverSync().project.loadSessions(directory)
         }, 0)
       })
     })

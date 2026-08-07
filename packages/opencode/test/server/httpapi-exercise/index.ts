@@ -169,17 +169,43 @@ const scenarios: Scenario[] = [
     object(body)
     check(body.directory === exerciseWorkspaceRoot, "managed root should come from OPENCODE_WORKSPACE_ROOT")
   }),
+  http.protected.get("/project/managed/storage", "project.managedStorage").json(200, (body) => {
+    object(body)
+    check(typeof body.total === "number", "managed storage should return total bytes")
+    check(typeof body.remaining === "number", "managed storage should return remaining bytes")
+    check(typeof body.used === "number", "managed storage should return used bytes")
+    check(
+      typeof body.state === "string" && ["healthy", "warning", "critical"].includes(body.state),
+      "managed storage should return a state",
+    )
+  }),
   http.protected
     .post("/project", "project.create")
     .mutating()
+    .at((ctx) => ({ path: "/project", headers: ctx.headers(), body: { name: "httpapi created workspace" } }))
     .json(200, (body) => {
       object(body)
       check(typeof body.id === "string", "project create should return a managed workspace id")
       check(typeof body.directory === "string", "project create should return a directory")
+      check(body.name === "httpapi created workspace", "project create should return the requested name")
       check(path.dirname(body.directory) === exerciseWorkspaceRoot, "project should be created in the workspace root")
-      check(path.basename(body.directory).length === 36, "project directory should use a UUID")
+      check(path.basename(body.directory) === body.id, "project directory should use the managed workspace id")
       object(body.time)
       check(typeof body.time.created === "number", "project create should return creation time")
+    }),
+  http.protected
+    .patch("/project/managed/{workspaceID}", "project.updateManaged")
+    .mutating()
+    .seeded((ctx) => ctx.managedWorkspace())
+    .at((ctx) => ({
+      path: route("/project/managed/{workspaceID}", { workspaceID: ctx.state.id }),
+      headers: ctx.headers({ "x-opencode-directory": ctx.state.directory }),
+      body: { name: "httpapi workspace" },
+    }))
+    .json(200, (body, ctx) => {
+      object(body)
+      check(body.id === ctx.state.id, "managed workspace update should return updated id")
+      check(body.name === "httpapi workspace", "managed workspace update should persist name")
     }),
   http.protected
     .delete("/project/managed/{workspaceID}", "project.deleteManaged")

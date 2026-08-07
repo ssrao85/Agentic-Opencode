@@ -65,6 +65,7 @@ import { ConstrainDragXAxis, getDraggableId } from "@/utils/solid-dnd"
 import { DebugBar } from "@/components/debug-bar"
 import { HelpButton } from "@/components/help-button"
 import { Titlebar, type TitlebarUpdate } from "@/components/titlebar"
+import { WorkspaceDiskUsageBar } from "@/components/workspace-storage-indicator"
 import { useDirectoryPicker } from "@/components/directory-picker"
 import { ServerConnection, useServer } from "@/context/server"
 import { useLanguage, type Locale } from "@/context/language"
@@ -104,6 +105,7 @@ export default function Layout(props: ParentProps) {
       workspaceName: {} as Record<string, string>,
       workspaceBranchName: {} as Record<string, Record<string, string>>,
       workspaceExpanded: {} as Record<string, boolean>,
+      projectExpanded: {} as Record<string, boolean>,
       gettingStartedDismissed: false,
     }),
   )
@@ -213,7 +215,7 @@ export default function Layout(props: ParentProps) {
     active: () => state.hoverProject,
     el: () => state.nav?.querySelector<HTMLElement>("[data-component='sidebar-rail']") ?? state.nav,
     onActivate: (directory) => {
-      serverSync().child(directory)
+      serverSync().child(directory, { bootstrap: false })
       setState("hoverProject", directory)
     },
   })
@@ -1271,6 +1273,9 @@ export default function Layout(props: ParentProps) {
   function syncSessionRoute(directory: string, id: string, root = activeProjectRoot(directory)) {
     rememberSessionRoute(directory, id, root)
     notification.session.markViewed(id)
+    if (untrack(() => store.projectExpanded[pathKey(root)]) === false) {
+      setStore("projectExpanded", pathKey(root), true)
+    }
     const expanded = untrack(() => store.workspaceExpanded[directory])
     if (expanded === false) {
       setStore("workspaceExpanded", directory, true)
@@ -1400,6 +1405,17 @@ export default function Layout(props: ParentProps) {
     const current = displayName(project)
     if (next === current) return
     const name = next === getFilename(project.worktree) ? "" : next
+    const workspace = managedWorkspace(project)
+
+    if (workspace) {
+      await serverSDK().client.project.updateManaged({
+        workspaceID: workspace.id,
+        directory: project.worktree,
+        name,
+      })
+      serverSync().project.meta(project.worktree, { name })
+      return
+    }
 
     if (project.id && project.id !== "global") {
       await serverSDK().client.project.update({ projectID: project.id, directory: project.worktree, name })
@@ -1482,20 +1498,17 @@ export default function Layout(props: ParentProps) {
     })
   }
 
-  async function createProject() {
-    const created = await serverSDK()
-      .client.project.create()
-      .then((x) => x.data)
-      .catch((err) => {
-        showToast({
-          title: language.t("workspace.create.failed.title"),
-          description: errorMessage(err, language.t("common.requestFailed")),
-        })
-        return undefined
-      })
-
-    if (!created?.directory) return
-    return openProject(created.directory)
+  function createProject() {
+    const conn = server.current
+    if (!conn) return
+    void import("@/components/dialog-create-workspace").then((component) => {
+      dialog.show(() => (
+        <component.DialogCreateWorkspace
+          server={conn}
+          onCreated={(workspace) => void openProject(workspace.directory)}
+        />
+      ))
+    })
   }
 
   function managedWorkspace(project: LocalProject | undefined) {
@@ -2017,11 +2030,11 @@ export default function Layout(props: ParentProps) {
     setStore("activeWorkspace", id)
   }
 
-  function handleWorkspaceDragOver(event: DragEvent) {
+  function handleWorkspaceDragOver(event: DragEvent, target?: LocalProject) {
     const { draggable, droppable } = event
     if (!draggable || !droppable) return
 
-    const project = sidebarProject()
+    const project = target ?? sidebarProject()
     if (!project) return
 
     const ids = workspaceIds(project)
@@ -2112,21 +2125,77 @@ export default function Layout(props: ParentProps) {
     },
   }
 
+  const ProjectContent = (contentProps: { project: LocalProject; mobile?: boolean }) => {
+    const workspacesEnabled = createMemo(
+      () => contentProps.project.vcs === "git" && layout.sidebar.workspaces(contentProps.project.worktree)(),
+    )
+    const workspaces = createMemo(() => workspaceIds(contentProps.project))
+
+    return (
+      <Show
+        when={workspacesEnabled()}
+        fallback={
+          <LocalWorkspace
+            ctx={workspaceSidebarCtx}
+            project={contentProps.project}
+            sortNow={sortNow}
+            mobile={contentProps.mobile}
+            nested
+          />
+        }
+      >
+        <div class="flex min-w-0 flex-col gap-1">
+          <Button
+            size="large"
+            variant="ghost"
+            icon="plus-small"
+            class="w-full justify-start"
+            onClick={() => {
+              void createWorkspace(contentProps.project)
+            }}
+          >
+            {language.t("workspace.new")}
+          </Button>
+          <DragDropProvider
+            onDragStart={handleWorkspaceDragStart}
+            onDragEnd={handleWorkspaceDragEnd}
+            onDragOver={(event) => handleWorkspaceDragOver(event, contentProps.project)}
+            collisionDetector={closestCenter}
+          >
+            <DragDropSensors />
+            <ConstrainDragXAxis />
+            <div class="flex min-w-0 flex-col gap-1">
+              <SortableProvider ids={workspaces()}>
+                <For each={workspaces()}>
+                  {(directory) => (
+                    <SortableWorkspace
+                      ctx={workspaceSidebarCtx}
+                      directory={directory}
+                      project={contentProps.project}
+                      sortNow={sortNow}
+                      mobile={contentProps.mobile}
+                    />
+                  )}
+                </For>
+              </SortableProvider>
+            </div>
+            <DragOverlay>
+              <WorkspaceDragOverlay
+                sidebarProject={() => contentProps.project}
+                activeWorkspace={() => store.activeWorkspace}
+                workspaceLabel={workspaceLabel}
+              />
+            </DragOverlay>
+          </DragDropProvider>
+        </div>
+      </Show>
+    )
+  }
+
   const projectSidebarCtx: ProjectSidebarContext = {
-    currentDir,
     currentProject,
-    sidebarOpened: () => layout.sidebar.opened(),
     sidebarHovering,
-    hoverProject: () => state.hoverProject,
-    onProjectMouseEnter: (worktree, event) => aim.enter(worktree, event),
-    onProjectMouseLeave: (worktree) => aim.leave(worktree),
-    onProjectFocus: (worktree) => aim.activate(worktree),
-    onHoverOpenChanged: (worktree, hoverOpen) => {
-      if (!hoverOpen && state.hoverProject && state.hoverProject !== worktree) return
-      setState("hoverProject", hoverOpen ? worktree : undefined)
-    },
     navigateToProject,
-    openSidebar: () => layout.sidebar.open(),
     closeProject,
     showEditProjectDialog: (proj) => showEditProjectDialog(server.current!, proj),
     showDeleteManagedWorkspaceDialog: (proj) => dialog.show(() => <DialogDeleteManagedWorkspace project={proj} />),
@@ -2134,14 +2203,11 @@ export default function Layout(props: ParentProps) {
     canDeleteProject: (project) => !!managedWorkspace(project),
     workspacesEnabled: (project) => project.vcs === "git" && layout.sidebar.workspaces(project.worktree)(),
     workspaceIds,
-    workspaceLabel,
-    sessionProps: {
-      navList: currentSessions,
-      sidebarExpanded,
-      clearHoverProjectSoon,
-      prefetchSession,
-      archiveSession,
-    },
+    projectExpanded: (project) =>
+      store.projectExpanded[pathKey(project.worktree)] ??
+      pathKey(currentProject()?.worktree ?? "") === pathKey(project.worktree),
+    setProjectExpanded: (project, value) => setStore("projectExpanded", pathKey(project.worktree), value),
+    renderProjectContent: (project, mobile) => <ProjectContent project={project} mobile={mobile} />,
   }
 
   const SidebarPanel = (panelProps: {
@@ -2450,36 +2516,141 @@ export default function Layout(props: ParentProps) {
             </div>
           </div>
         </div>
+        <WorkspaceDiskUsageBar />
       </div>
     )
   }
 
-  const projects = () => layout.projects.list()
-  const projectOverlay = () => <ProjectDragOverlay projects={projects} activeProject={() => store.activeProject} />
+  const WorkspacesPanel = (panelProps: { mobile?: boolean; merged?: boolean }) => {
+    const merged = createMemo(() => panelProps.mobile || (panelProps.merged ?? layout.sidebar.opened()))
+    const projects = () => layout.projects.list()
+    const empty = createMemo(() => projects().length === 0)
+
+    return (
+      <div
+        classList={{
+          "flex min-h-0 min-w-0 flex-col box-border rounded-tl-[12px] px-3": true,
+          "border border-b-0 border-border-weak-base": !merged(),
+          "border-l border-t border-border-weaker-base bg-background-base": merged(),
+          "bg-background-stronger": !merged(),
+          "flex-1 max-w-full overflow-hidden": panelProps.mobile,
+        }}
+        style={{
+          width: panelProps.mobile ? undefined : `${panel()}px`,
+        }}
+      >
+        <div class="shrink-0 px-2 pb-2 pt-4 text-14-medium text-text-strong">
+          {language.t("sidebar.workspaces.title")}
+        </div>
+
+        <DragDropProvider
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+          onDragOver={handleDragOver}
+          collisionDetector={closestCenter}
+        >
+          <DragDropSensors />
+          <ConstrainDragXAxis />
+          <div
+            ref={(el) => {
+              if (!panelProps.mobile) scrollContainerRef = el
+            }}
+            class="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto py-1 no-scrollbar [overflow-anchor:none]"
+          >
+            <Show when={serverSync().ready}>
+              <Show
+                when={!empty()}
+                fallback={
+                  <div class="flex flex-1 flex-col items-center justify-center gap-4 px-4 pb-24 text-center">
+                    <div class="flex flex-col gap-2">
+                      <div class="text-14-medium text-text-strong">{language.t("sidebar.empty.title")}</div>
+                      <div class="text-14-regular text-text-base">{language.t("sidebar.empty.description")}</div>
+                    </div>
+                    <Button size="large" icon="plus-small" onClick={createProject}>
+                      {language.t("workspace.new")}
+                    </Button>
+                  </div>
+                }
+              >
+                <SortableProvider ids={projects().map((project) => project.worktree)}>
+                  <For each={projects()}>
+                    {(project) => (
+                      <SortableProject
+                        ctx={projectSidebarCtx}
+                        project={project}
+                        sortNow={sortNow}
+                        mobile={panelProps.mobile}
+                      />
+                    )}
+                  </For>
+                </SortableProvider>
+
+                <div
+                  class="mt-2 shrink-0 px-1 py-3"
+                  classList={{
+                    hidden:
+                      store.gettingStartedDismissed || !(providers.all().size > 0 && providers.paid().length === 0),
+                  }}
+                >
+                  <div class="rounded-xl bg-background-base shadow-xs-border-base" data-component="getting-started">
+                    <div class="p-3 flex flex-col gap-6">
+                      <div class="flex flex-col gap-2">
+                        <div class="text-14-medium text-text-strong">{language.t("sidebar.gettingStarted.title")}</div>
+                        <div
+                          class="text-14-regular text-text-base"
+                          style={{ "line-height": "var(--line-height-normal)" }}
+                        >
+                          {language.t("sidebar.gettingStarted.line1")}
+                        </div>
+                        <div
+                          class="text-14-regular text-text-base"
+                          style={{ "line-height": "var(--line-height-normal)" }}
+                        >
+                          {language.t("sidebar.gettingStarted.line2")}
+                        </div>
+                      </div>
+                      <div data-component="getting-started-actions">
+                        <Button size="large" icon="plus-small" onClick={connectProvider}>
+                          {language.t("command.provider.connect")}
+                        </Button>
+                        <Button size="large" variant="ghost" onClick={() => setStore("gettingStartedDismissed", true)}>
+                          {language.t("toast.update.action.notYet")}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </Show>
+            </Show>
+          </div>
+          <DragOverlay>
+            <ProjectDragOverlay projects={projects} activeProject={() => store.activeProject} />
+          </DragOverlay>
+        </DragDropProvider>
+
+        <div class="shrink-0 border-t border-border-weaker-base px-1 py-2">
+          <Button size="large" icon="plus-small" class="w-full" onClick={createProject}>
+            {language.t("workspace.new")}
+          </Button>
+        </div>
+        <WorkspaceDiskUsageBar />
+      </div>
+    )
+  }
+
   const sidebarContent = (mobile?: boolean) => (
     <SidebarContent
       mobile={mobile}
       opened={() => layout.sidebar.opened()}
       aimMove={aim.move}
-      projects={projects}
-      renderProject={(project) => (
-        <SortableProject ctx={projectSidebarCtx} project={project} sortNow={sortNow} mobile={mobile} />
-      )}
-      handleDragStart={handleDragStart}
-      handleDragEnd={handleDragEnd}
-      handleDragOver={handleDragOver}
-      openProjectLabel={language.t("home.project.add")}
-      openProjectKeybind={() => undefined}
-      onOpenProject={createProject}
-      renderProjectOverlay={projectOverlay}
+      workspaceLabel={() => language.t("sidebar.workspaces.title")}
+      onOpenWorkspaces={() => layout.sidebar.open()}
       settingsLabel={() => language.t("sidebar.settings")}
       settingsKeybind={() => command.keybind("settings.open")}
       onOpenSettings={openSettings}
       helpLabel={() => language.t("sidebar.help")}
       onOpenHelp={() => platform.openLink("https://opencode.ai/desktop-feedback")}
-      renderPanel={() =>
-        mobile ? <SidebarPanel project={currentProject} mobile /> : <SidebarPanel project={currentProject} merged />
-      }
+      renderPanel={() => (mobile ? <WorkspacesPanel mobile /> : <WorkspacesPanel merged />)}
     />
   )
 

@@ -78,6 +78,7 @@ export type Event =
   | EventCommandExecuted
   | EventProjectUpdated
   | EventManagedWorkspaceCreated
+  | EventManagedWorkspaceUpdated
   | EventManagedWorkspaceDeleted
   | EventSessionStatus
   | EventSessionIdle
@@ -1531,6 +1532,19 @@ export type GlobalEvent = {
       }
     | {
         id: string
+        type: "managed.workspace.updated"
+        properties: {
+          id: string
+          directory: string
+          name?: string
+          time: {
+            created: number
+            updated: number
+          }
+        }
+      }
+    | {
+        id: string
         type: "managed.workspace.deleted"
         properties: {
           id: string
@@ -2504,8 +2518,26 @@ export type ManagedWorkspace = {
   }
 }
 
+export type ConflictError = {
+  _tag: "ConflictError"
+  message: string
+  resource?: string
+}
+
 export type ManagedWorkspaceRoot = {
   directory: string
+}
+
+export type ManagedStorage = {
+  total: number
+  used: number
+  available: number
+  remaining: number
+  usedPercent: number
+  remainingPercent: number
+  state: "healthy" | "warning" | "critical"
+  updatedAt: number
+  refreshIntervalMs: number
 }
 
 export type NotFoundError = {
@@ -2775,12 +2807,6 @@ export type SessionNotFoundError = {
   _tag: "SessionNotFoundError"
   sessionID: string
   message: string
-}
-
-export type ConflictError = {
-  _tag: "ConflictError"
-  message: string
-  resource?: string
 }
 
 export type ServiceUnavailableError = {
@@ -5080,6 +5106,20 @@ export type EventManagedWorkspaceCreated = {
   }
 }
 
+export type EventManagedWorkspaceUpdated = {
+  id: string
+  type: "managed.workspace.updated"
+  properties: {
+    id: string
+    directory: string
+    name?: string
+    time: {
+      created: number
+      updated: number
+    }
+  }
+}
+
 export type EventManagedWorkspaceDeleted = {
   id: string
   type: "managed.workspace.deleted"
@@ -6892,7 +6932,9 @@ export type ProjectListResponses = {
 export type ProjectListResponse = ProjectListResponses[keyof ProjectListResponses]
 
 export type ProjectCreateData = {
-  body?: never
+  body?: {
+    name: string
+  }
   path?: never
   query?: {
     directory?: string
@@ -6903,9 +6945,13 @@ export type ProjectCreateData = {
 
 export type ProjectCreateErrors = {
   /**
-   * Bad request
+   * BadRequest | InvalidRequestError
    */
-  400: BadRequestError
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * ConflictError
+   */
+  409: ConflictError
 }
 
 export type ProjectCreateError = ProjectCreateErrors[keyof ProjectCreateErrors]
@@ -6975,6 +7021,34 @@ export type ProjectManagedRootResponses = {
 
 export type ProjectManagedRootResponse = ProjectManagedRootResponses[keyof ProjectManagedRootResponses]
 
+export type ProjectManagedStorageData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/project/managed/storage"
+}
+
+export type ProjectManagedStorageErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type ProjectManagedStorageError = ProjectManagedStorageErrors[keyof ProjectManagedStorageErrors]
+
+export type ProjectManagedStorageResponses = {
+  /**
+   * Managed workspace storage
+   */
+  200: ManagedStorage
+}
+
+export type ProjectManagedStorageResponse = ProjectManagedStorageResponses[keyof ProjectManagedStorageResponses]
+
 export type ProjectDeleteManagedData = {
   body?: never
   path: {
@@ -7008,6 +7082,46 @@ export type ProjectDeleteManagedResponses = {
 }
 
 export type ProjectDeleteManagedResponse = ProjectDeleteManagedResponses[keyof ProjectDeleteManagedResponses]
+
+export type ProjectUpdateManagedData = {
+  body?: {
+    name: string
+  }
+  path: {
+    workspaceID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/project/managed/{workspaceID}"
+}
+
+export type ProjectUpdateManagedErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+  /**
+   * ConflictError
+   */
+  409: ConflictError
+}
+
+export type ProjectUpdateManagedError = ProjectUpdateManagedErrors[keyof ProjectUpdateManagedErrors]
+
+export type ProjectUpdateManagedResponses = {
+  /**
+   * Updated managed workspace
+   */
+  200: ManagedWorkspace
+}
+
+export type ProjectUpdateManagedResponse = ProjectUpdateManagedResponses[keyof ProjectUpdateManagedResponses]
 
 export type ProjectCurrentData = {
   body?: never

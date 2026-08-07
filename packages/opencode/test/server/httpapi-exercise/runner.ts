@@ -144,7 +144,12 @@ function withContext<A, E>(
               if (!instance) throw new Error("scenario needs a project directory")
               return instance.project
             }),
-          managedWorkspace: () => run(modules.Project.Service.use((svc) => svc.createManaged())),
+          managedWorkspace: () =>
+            run(
+              modules.Project.Service.use((svc) =>
+                svc.createManaged({ name: `httpapi-${crypto.randomUUID()}` }).pipe(Effect.orDie),
+              ),
+            ),
           message: (sessionID, input) =>
             Effect.gen(function* () {
               const info: SessionV1.User = {
