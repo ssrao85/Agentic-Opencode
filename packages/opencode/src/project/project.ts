@@ -11,9 +11,8 @@ import { GlobalBus } from "@/bus/global"
 import { which } from "@opencode-ai/core/util/which"
 import { Command } from "@/command"
 import { InstanceState } from "@/effect/instance-state"
-import { Cause, Effect, Layer, Scope, Context, Stream, Types, Schema } from "effect"
+import { Effect, Layer, Scope, Context, Stream, Types, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
-import { isSqlError } from "effect/unstable/sql/SqlError"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { AppProcess } from "@opencode-ai/core/process"
 import { ProjectV2 } from "@opencode-ai/core/project"
@@ -98,7 +97,6 @@ export const Event = {
 
 export const ManagedWorkspaceEvent = {
   Created: EventV2.define({ type: "managed.workspace.created", schema: ManagedWorkspace.fields }),
-  Updated: EventV2.define({ type: "managed.workspace.updated", schema: ManagedWorkspace.fields }),
   Deleted: EventV2.define({ type: "managed.workspace.deleted", schema: ManagedWorkspace.fields }),
 }
 
@@ -142,33 +140,6 @@ function managedWorkspaceFromRow(row: ManagedWorkspaceRow): ManagedWorkspace {
   }
 }
 
-const MANAGED_WORKSPACE_NAME_MAX_LENGTH = 80
-
-function managedWorkspaceNameKey(value: string) {
-  return value.normalize("NFKC").trim().toLowerCase()
-}
-
-function parseManagedWorkspaceName(
-  value: string,
-):
-  | { name: string; key: string; error?: never }
-  | { name?: never; key?: never; error: ManagedWorkspaceNameInvalidError } {
-  const name = value.normalize("NFKC").trim()
-  if (!name) return { error: new ManagedWorkspaceNameInvalidError({ reason: "empty" }) }
-  if ([...name].length > MANAGED_WORKSPACE_NAME_MAX_LENGTH) {
-    return { error: new ManagedWorkspaceNameInvalidError({ reason: "too_long" }) }
-  }
-  if (/[\u0000-\u001f\u007f]/u.test(name)) {
-    return { error: new ManagedWorkspaceNameInvalidError({ reason: "control_character" }) }
-  }
-  return { name, key: managedWorkspaceNameKey(name) }
-}
-
-function isUniqueViolation(error: { cause: unknown }) {
-  const cause = Cause.isCause(error.cause) ? Cause.squash(error.cause) : error.cause
-  return isSqlError(cause) && cause.reason._tag === "UniqueViolation"
-}
-
 export const UpdateInput = Schema.Struct({
   projectID: ProjectV2.ID,
   name: Schema.optional(Schema.String),
@@ -192,20 +163,6 @@ export class ManagedWorkspaceNotFoundError extends Schema.TaggedErrorClass<Manag
   "Project.ManagedWorkspaceNotFoundError",
   {
     workspaceID: Schema.String,
-  },
-) {}
-
-export class ManagedWorkspaceNameInvalidError extends Schema.TaggedErrorClass<ManagedWorkspaceNameInvalidError>()(
-  "Project.ManagedWorkspaceNameInvalidError",
-  {
-    reason: Schema.Literals(["empty", "too_long", "control_character"]),
-  },
-) {}
-
-export class ManagedWorkspaceNameConflictError extends Schema.TaggedErrorClass<ManagedWorkspaceNameConflictError>()(
-  "Project.ManagedWorkspaceNameConflictError",
-  {
-    name: Schema.String,
   },
 ) {}
 
@@ -235,17 +192,8 @@ export interface Interface {
   readonly managedRoot: () => Effect.Effect<ManagedWorkspaceRoot>
   readonly managedStorage: () => Effect.Effect<ManagedStorage>
   readonly listManaged: () => Effect.Effect<ManagedWorkspace[]>
-  readonly createManaged: (input: {
-    name: string
-  }) => Effect.Effect<ManagedWorkspace, ManagedWorkspaceNameInvalidError | ManagedWorkspaceNameConflictError>
+  readonly createManaged: () => Effect.Effect<ManagedWorkspace>
   readonly getManaged: (workspaceID: string) => Effect.Effect<ManagedWorkspace | undefined>
-  readonly updateManaged: (input: {
-    workspaceID: string
-    name: string
-  }) => Effect.Effect<
-    ManagedWorkspace,
-    ManagedWorkspaceNotFoundError | ManagedWorkspaceNameInvalidError | ManagedWorkspaceNameConflictError
-  >
   readonly deleteManaged: (
     workspaceID: string,
   ) => Effect.Effect<ManagedWorkspace, ManagedWorkspaceNotFoundError | ManagedWorkspaceUnsafePathError>
@@ -341,14 +289,6 @@ export const layer = Layer.effect(
         GlobalBus.emit("event", {
           directory: "global",
           payload: { type: ManagedWorkspaceEvent.Created.type, properties: data },
-        }),
-      )
-
-    const emitManagedUpdated = (data: ManagedWorkspace) =>
-      Effect.sync(() =>
-        GlobalBus.emit("event", {
-          directory: "global",
-          payload: { type: ManagedWorkspaceEvent.Updated.type, properties: data },
         }),
       )
 
@@ -649,66 +589,10 @@ export const layer = Layer.effect(
       )
     })
 
-    const assertManagedWorkspaceNameAvailable = Effect.fn("Project.assertManagedWorkspaceNameAvailable")(
-      function* (input: { key: string; workspaceID?: string; name: string }) {
-        const rows = yield* db
-          .select({
-            id: ManagedWorkspaceTable.id,
-            name: ManagedWorkspaceTable.name,
-            name_key: ManagedWorkspaceTable.name_key,
-          })
-          .from(ManagedWorkspaceTable)
-          .all()
-          .pipe(Effect.orDie)
-        const conflict = rows.some(
-          (row) =>
-            row.id !== input.workspaceID &&
-            (row.name_key === input.key || (row.name !== null && managedWorkspaceNameKey(row.name) === input.key)),
-        )
-        if (conflict) return yield* new ManagedWorkspaceNameConflictError({ name: input.name })
-      },
-    )
-
-    const createManaged = Effect.fn("Project.createManaged")(function* (input: { name: string }) {
-      const parsed = parseManagedWorkspaceName(input.name)
-      if (parsed.error) return yield* parsed.error
-      yield* assertManagedWorkspaceNameAvailable(parsed)
-
-      const id = crypto.randomUUID()
-      const directory = path.join(Flag.OPENCODE_WORKSPACE_ROOT, id)
-      const now = Date.now()
-      const result = yield* db
-        .transaction((tx) =>
-          Effect.gen(function* () {
-            const row = yield* tx
-              .insert(ManagedWorkspaceTable)
-              .values({
-                id,
-                directory: AbsolutePath.make(FSUtil.resolve(directory)),
-                name: parsed.name,
-                name_key: parsed.key,
-                time_created: now,
-                time_updated: now,
-              })
-              .returning()
-              .get()
-            yield* fs.ensureDir(directory).pipe(Effect.orDie)
-            return managedWorkspaceFromRow(row)
-          }),
-        )
-        .pipe(
-          Effect.catchTag("EffectDrizzleQueryError", (error) =>
-            isUniqueViolation(error)
-              ? Effect.fail(new ManagedWorkspaceNameConflictError({ name: parsed.name }))
-              : Effect.die(error),
-          ),
-          Effect.catchTag("SqlError", (error) =>
-            error.reason._tag === "UniqueViolation"
-              ? Effect.fail(new ManagedWorkspaceNameConflictError({ name: parsed.name }))
-              : Effect.die(error),
-          ),
-          Effect.onError(() => fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore)),
-        )
+    const createManaged = Effect.fn("Project.createManaged")(function* () {
+      const directory = path.join(Flag.OPENCODE_WORKSPACE_ROOT, crypto.randomUUID())
+      yield* fs.ensureDir(directory).pipe(Effect.orDie)
+      const result = yield* registerManaged(directory)
       yield* emitManagedCreated(result)
       return result
     })
@@ -721,35 +605,6 @@ export const layer = Layer.effect(
         .get()
         .pipe(Effect.orDie)
       return row ? managedWorkspaceFromRow(row) : undefined
-    })
-
-    const updateManaged = Effect.fn("Project.updateManaged")(function* (input: {
-      workspaceID: string
-      name: string
-    }) {
-      const parsed = parseManagedWorkspaceName(input.name)
-      if (parsed.error) return yield* parsed.error
-      const existing = yield* getManaged(input.workspaceID)
-      if (!existing) return yield* new ManagedWorkspaceNotFoundError({ workspaceID: input.workspaceID })
-      yield* assertManagedWorkspaceNameAvailable({ ...parsed, workspaceID: input.workspaceID })
-
-      const row = yield* db
-        .update(ManagedWorkspaceTable)
-        .set({ name: parsed.name, name_key: parsed.key, time_updated: Date.now() })
-        .where(eq(ManagedWorkspaceTable.id, input.workspaceID))
-        .returning()
-        .get()
-        .pipe(
-          Effect.catchTag("EffectDrizzleQueryError", (error) =>
-            isUniqueViolation(error)
-              ? Effect.fail(new ManagedWorkspaceNameConflictError({ name: parsed.name }))
-              : Effect.die(error),
-          ),
-        )
-      if (!row) return yield* new ManagedWorkspaceNotFoundError({ workspaceID: input.workspaceID })
-      const data = managedWorkspaceFromRow(row)
-      yield* emitManagedUpdated(data)
-      return data
     })
 
     const deleteManaged = Effect.fn("Project.deleteManaged")(function* (workspaceID: string) {
@@ -888,7 +743,6 @@ export const layer = Layer.effect(
       listManaged,
       createManaged,
       getManaged,
-      updateManaged,
       deleteManaged,
       get,
       update,

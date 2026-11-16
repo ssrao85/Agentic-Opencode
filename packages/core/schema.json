@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "e14b3295-5e2f-48ec-90a0-ca078f1dac93",
+  "id": "0893a7ca-9941-494f-8ad3-7581c6a1bb03",
   "prevIds": [
-    "0893a7ca-9941-494f-8ad3-7581c6a1bb03"
+    "169a0f0f-d58f-479f-b024-fa1c7b9a09db"
   ],
   "ddl": [
     {
@@ -213,16 +213,6 @@
       "default": null,
       "generated": null,
       "name": "name",
-      "entityType": "columns",
-      "table": "managed_workspace"
-    },
-    {
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "name_key",
       "entityType": "columns",
       "table": "managed_workspace"
     },
@@ -1965,20 +1955,6 @@
       "where": null,
       "origin": "manual",
       "name": "managed_workspace_directory_idx",
-      "entityType": "indexes",
-      "table": "managed_workspace"
-    },
-    {
-      "columns": [
-        {
-          "value": "name_key",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "name": "managed_workspace_name_key_idx",
       "entityType": "indexes",
       "table": "managed_workspace"
     },

@@ -28,7 +28,6 @@ export default {
           \`id\` text PRIMARY KEY,
           \`directory\` text NOT NULL,
           \`name\` text,
-          \`name_key\` text,
           \`time_created\` integer NOT NULL,
           \`time_updated\` integer NOT NULL
         );
@@ -250,7 +249,6 @@ export default {
         );
       `)
       yield* tx.run(`CREATE UNIQUE INDEX \`managed_workspace_directory_idx\` ON \`managed_workspace\` (\`directory\`);`)
-      yield* tx.run(`CREATE UNIQUE INDEX \`managed_workspace_name_key_idx\` ON \`managed_workspace\` (\`name_key\`);`)
       yield* tx.run(`CREATE UNIQUE INDEX \`event_aggregate_seq_idx\` ON \`event\` (\`aggregate_id\`,\`seq\`);`)
       yield* tx.run(`CREATE INDEX \`event_aggregate_type_seq_idx\` ON \`event\` (\`aggregate_id\`,\`type\`,\`seq\`);`)
       yield* tx.run(`CREATE UNIQUE INDEX \`permission_project_action_resource_idx\` ON \`permission\` (\`project_id\`,\`action\`,\`resource\`);`)

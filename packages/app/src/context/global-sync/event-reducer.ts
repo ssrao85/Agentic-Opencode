@@ -42,19 +42,6 @@ export function applyGlobalEvent(input: {
     return
   }
 
-  if (input.event.type === "managed.workspace.updated") {
-    const properties = input.event.properties as ManagedWorkspace
-    input.setManagedWorkspace((list) => {
-      if (!list.some((item) => item.id === properties.id || item.directory === properties.directory)) {
-        return [properties, ...list]
-      }
-      return list.map((item) =>
-        item.id === properties.id || item.directory === properties.directory ? properties : item,
-      )
-    })
-    return
-  }
-
   if (input.event.type === "managed.workspace.deleted") {
     const properties = input.event.properties as ManagedWorkspace
     input.setManagedWorkspace((list) =>

@@ -169,39 +169,6 @@ describe("applyGlobalEvent", () => {
     expect(managedWorkspace.map((item) => item.id)).toEqual(["new", "existing"])
   })
 
-  test("updates a managed workspace renamed by another client", () => {
-    const managedWorkspace = [
-      {
-        id: "workspace",
-        directory: "/all-workspaces/workspace",
-        name: "Old name",
-        time: { created: 1, updated: 1 },
-      },
-    ] as ManagedWorkspace[]
-
-    applyGlobalEvent({
-      event: {
-        type: "managed.workspace.updated",
-        properties: {
-          id: "workspace",
-          directory: "/all-workspaces/workspace",
-          name: "New name",
-          time: { created: 1, updated: 2 },
-        },
-      },
-      project: [],
-      managedWorkspace,
-      refresh() {},
-      setGlobalProject() {},
-      setManagedWorkspace(next) {
-        if (typeof next !== "function") return
-        managedWorkspace.splice(0, managedWorkspace.length, ...next(managedWorkspace))
-      },
-    })
-
-    expect(managedWorkspace[0]?.name).toBe("New name")
-  })
-
   test("removes a managed workspace deleted by another client", () => {
     const deleted = { id: "gone", directory: "/all-workspaces/gone", time: { created: 1, updated: 1 } }
     const managedWorkspace = [

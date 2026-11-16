@@ -2,9 +2,9 @@ import { Project } from "@/project/project"
 import { ProjectV2 } from "@opencode-ai/core/project"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
-import { ApiNotFoundError, ConflictError, InvalidRequestError, ProjectNotFoundError } from "../errors"
+import { ApiNotFoundError, ProjectNotFoundError } from "../errors"
 import { Authorization } from "../middleware/authorization"
-import { InstanceContextMiddleware } from "../middleware/instance-context"
+import { InstanceContextMiddleware, ProjectContextMiddleware } from "../middleware/instance-context"
 import { WorkspaceRoutingMiddleware, WorkspaceRoutingQuery } from "../middleware/workspace-routing"
 import { described } from "./metadata"
 
@@ -13,12 +13,6 @@ const UpdatePayload = Schema.Struct({
   name: Schema.optional(Schema.String),
   icon: Schema.optional(Project.Info.fields.icon),
   commands: Schema.optional(Project.Info.fields.commands),
-})
-const ManagedWorkspaceUpdatePayload = Schema.Struct({
-  name: Schema.String,
-})
-const ManagedWorkspaceCreatePayload = Schema.Struct({
-  name: Schema.String,
 })
 
 export const ProjectApi = HttpApi.make("project")
@@ -37,14 +31,12 @@ export const ProjectApi = HttpApi.make("project")
         ),
         HttpApiEndpoint.post("create", root, {
           query: WorkspaceRoutingQuery,
-          payload: ManagedWorkspaceCreatePayload,
           success: described(Project.ManagedWorkspace, "Created managed workspace"),
-          error: [HttpApiError.BadRequest, InvalidRequestError, ConflictError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "project.create",
             summary: "Create a project",
-            description: "Create a named project directory in the managed workspace root.",
+            description: "Create a project directory in the managed workspace root.",
           }),
         ),
         HttpApiEndpoint.get("managed", `${root}/managed`, {
@@ -82,46 +74,39 @@ export const ProjectApi = HttpApi.make("project")
           query: WorkspaceRoutingQuery,
           success: described(Project.ManagedWorkspace, "Deleted managed workspace"),
           error: [HttpApiError.BadRequest, ApiNotFoundError],
-        }).annotateMerge(
-          OpenApi.annotations({
-            identifier: "project.deleteManaged",
-            summary: "Delete managed workspace",
-            description: "Delete a shared managed workspace, its directory, and its sessions.",
-          }),
-        ),
-        HttpApiEndpoint.patch("updateManaged", `${root}/managed/:workspaceID`, {
-          params: { workspaceID: Schema.String },
-          query: WorkspaceRoutingQuery,
-          payload: ManagedWorkspaceUpdatePayload,
-          success: described(Project.ManagedWorkspace, "Updated managed workspace"),
-          error: [HttpApiError.BadRequest, InvalidRequestError, ConflictError, ApiNotFoundError],
-        }).annotateMerge(
-          OpenApi.annotations({
-            identifier: "project.updateManaged",
-            summary: "Update managed workspace",
-            description: "Update properties stored for a server-managed workspace.",
-          }),
-        ),
+        })
+          .middleware(InstanceContextMiddleware)
+          .annotateMerge(
+            OpenApi.annotations({
+              identifier: "project.deleteManaged",
+              summary: "Delete managed workspace",
+              description: "Delete a shared managed workspace, its directory, and its sessions.",
+            }),
+          ),
         HttpApiEndpoint.get("current", `${root}/current`, {
           query: WorkspaceRoutingQuery,
           success: described(Project.Info, "Current project information"),
-        }).annotateMerge(
-          OpenApi.annotations({
-            identifier: "project.current",
-            summary: "Get current project",
-            description: "Retrieve the currently active project that OpenCode is working with.",
-          }),
-        ),
+        })
+          .middleware(ProjectContextMiddleware)
+          .annotateMerge(
+            OpenApi.annotations({
+              identifier: "project.current",
+              summary: "Get current project",
+              description: "Retrieve the currently active project that OpenCode is working with.",
+            }),
+          ),
         HttpApiEndpoint.post("initGit", `${root}/git/init`, {
           query: WorkspaceRoutingQuery,
           success: described(Project.Info, "Project information after git initialization"),
-        }).annotateMerge(
-          OpenApi.annotations({
-            identifier: "project.initGit",
-            summary: "Initialize git repository",
-            description: "Create a git repository for the current project and return the refreshed project info.",
-          }),
-        ),
+        })
+          .middleware(InstanceContextMiddleware)
+          .annotateMerge(
+            OpenApi.annotations({
+              identifier: "project.initGit",
+              summary: "Initialize git repository",
+              description: "Create a git repository for the current project and return the refreshed project info.",
+            }),
+          ),
         HttpApiEndpoint.patch("update", `${root}/:projectID`, {
           params: { projectID: ProjectV2.ID },
           query: WorkspaceRoutingQuery,
@@ -153,7 +138,6 @@ export const ProjectApi = HttpApi.make("project")
           description: "Experimental HttpApi project routes.",
         }),
       )
-      .middleware(InstanceContextMiddleware)
       .middleware(WorkspaceRoutingMiddleware)
       .middleware(Authorization),
   )

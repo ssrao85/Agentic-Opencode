@@ -16,8 +16,6 @@ import { createPathHelpers } from "./file/path"
 import type { ProjectAvatarVariant } from "@opencode-ai/ui/v2/project-avatar-v2"
 import { migrateLegacySessionStateKeys, ServerScope, SessionStateKey } from "@/utils/server-scope"
 import { createSessionKeyReader, ensureSessionKey, pruneSessionKeys } from "./layout-helpers"
-import { mergeProjectMeta } from "./global-sync/project-meta"
-import { pathKey } from "@/utils/path-key"
 
 export { createSessionKeyReader, ensureSessionKey, pruneSessionKeys }
 
@@ -416,15 +414,15 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       const metadata = projectID
         ? serverSync().data.project.find((x) => x.id === projectID)
         : serverSync().data.project.find((x) => x.worktree === project.worktree)
-      return mergeProjectMeta({
-        project,
-        metadata,
-        local: childStore.projectMeta,
-        workspace: serverSync().data.managed_workspace.find(
-          (workspace) => pathKey(workspace.directory) === pathKey(project.worktree),
-        ),
-        icon: childStore.icon,
-      })
+
+      // Preserve local icon override from per-workspace localStorage cache (childStore.icon).
+      // Without this, different subdirectories of the same git repo would share the same
+      // icon from the database instead of using their individual overrides.
+      const base = { ...metadata, ...project }
+      if (childStore.icon) {
+        return { ...base, icon: { ...base.icon, override: childStore.icon } }
+      }
+      return base
     }
 
     const roots = createMemo(() => {

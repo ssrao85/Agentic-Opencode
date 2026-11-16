@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { ConfigInvalidError, ProviderModelNotFoundError } from "./server-errors"
-import { formatServerError, parseReadableConfigInvalidError, serverErrorStatus } from "./server-errors"
+import { formatServerError, parseReadableConfigInvalidError } from "./server-errors"
 
 function fill(text: string, vars?: Record<string, string | number>) {
   if (!vars) return text
@@ -140,12 +140,5 @@ describe("formatServerError", () => {
     const wrapped = new Error("ConfigInvalidError", { cause: { body, status: 400 } })
 
     expect(formatServerError(wrapped, language.t)).toBe("Arquivo de config em config invalido: Missing host")
-  })
-})
-
-describe("serverErrorStatus", () => {
-  test("reads the status from an SDK-wrapped error", () => {
-    expect(serverErrorStatus(new Error("Conflict", { cause: { body: {}, status: 409 } }))).toBe(409)
-    expect(serverErrorStatus(new Error("Network error"))).toBeUndefined()
   })
 })

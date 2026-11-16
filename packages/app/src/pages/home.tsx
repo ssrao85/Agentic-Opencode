@@ -30,6 +30,7 @@ import { useNotification } from "@/context/notification"
 import {
   closeHomeProject,
   displayName,
+  errorMessage,
   getProjectAvatarSource,
   homeProjectNavigation,
   type HomeProjectSelection,
@@ -46,6 +47,7 @@ import { useSettings } from "@/context/settings"
 import { ServerRowMenu } from "@/components/server/server-row-menu"
 import { ServerHealthIndicator } from "@/components/server/server-row"
 import { type ServerHealth } from "@/utils/server-health"
+import { showToast } from "@/utils/toast"
 
 const HOME_SESSION_LIMIT = 64
 const HOME_ROW_LAYOUT =
@@ -317,15 +319,21 @@ function HomeDesign() {
     navigateOnServer(conn, `/${base64Encode(session.directory)}/session/${session.id}`)
   }
 
-  function createProject(conn: ServerConnection.Any) {
-    void import("@/components/dialog-create-workspace").then((component) => {
-      dialog.show(() => (
-        <component.DialogCreateWorkspace
-          server={conn}
-          onCreated={(workspace) => addProjects(conn, [workspace.directory])}
-        />
-      ))
-    })
+  async function createProject(conn: ServerConnection.Any) {
+    const created = await global
+      .createServerCtx(conn)
+      .sdk.client.project.create()
+      .then((x) => x.data)
+      .catch((err) => {
+        showToast({
+          title: language.t("workspace.create.failed.title"),
+          description: errorMessage(err, language.t("common.requestFailed")),
+        })
+        return undefined
+      })
+
+    if (!created?.directory) return
+    addProjects(conn, [created.directory])
   }
 
   function openSettings() {
@@ -343,7 +351,7 @@ function HomeDesign() {
           focusServer={focusServer}
           selectProject={selectProject}
           openNewSession={openProjectNewSession}
-          createProject={createProject}
+          createProject={(conn) => void createProject(conn)}
           editProject={editProject}
           closeProject={(conn, directory) => {
             const next = closeHomeProject(
@@ -589,32 +597,28 @@ function HomeProjectList(props: {
   unseenCount: (server: ServerConnection.Any, project: LocalProject) => number
   language: ReturnType<typeof useLanguage>
 }) {
-  const global = useGlobal()
-  const serverCtx = createMemo(() => global.createServerCtx(props.server))
   return (
-    <Show when={serverCtx().sync.ready}>
-      <div class="flex min-w-0 flex-col gap-1">
-        <For each={props.projects}>
-          {(project) => (
-            <HomeProjectRow
-              project={project}
-              server={props.server}
-              selected={
-                props.selected.server === ServerConnection.key(props.server) &&
-                props.selected.directory === project.worktree
-              }
-              unseenCount={props.unseenCount(props.server, project)}
-              selectProject={props.selectProject}
-              openNewSession={props.openNewSession}
-              editProject={props.editProject}
-              closeProject={props.closeProject}
-              clearNotifications={props.clearNotifications}
-              language={props.language}
-            />
-          )}
-        </For>
-      </div>
-    </Show>
+    <div class="flex min-w-0 flex-col gap-1">
+      <For each={props.projects}>
+        {(project) => (
+          <HomeProjectRow
+            project={project}
+            server={props.server}
+            selected={
+              props.selected.server === ServerConnection.key(props.server) &&
+              props.selected.directory === project.worktree
+            }
+            unseenCount={props.unseenCount(props.server, project)}
+            selectProject={props.selectProject}
+            openNewSession={props.openNewSession}
+            editProject={props.editProject}
+            closeProject={props.closeProject}
+            clearNotifications={props.clearNotifications}
+            language={props.language}
+          />
+        )}
+      </For>
+    </div>
   )
 }
 
