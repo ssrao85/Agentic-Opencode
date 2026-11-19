@@ -59,6 +59,22 @@ a new app never collides with or kills a running one — each gets its own port.
 Re-running with the same `<name>` replaces just that app. You may still pass an
 explicit port (`apps run <name> <port> -- …`) to request a specific one.
 
+## App names and URL slugs
+
+All workspaces share one registry, so the `<name>` passed to `apps run`/`apps deploy`
+is a request and the CLI picks a unique **slug** for the URL:
+
+- a free name is used as-is: `/apps/<name>/`;
+- a name already held by an app from another folder gets the next free suffix,
+  `/apps/<name>-2/`, and the CLI prints a `note:` line;
+- redeploying the same name from the same folder keeps its slug and URL.
+
+`apps slug <name>` prints the slug the current folder would get. In commands, use
+`{prefix}` (`/apps/<slug>`) and `{name}` (the slug) next to `{port}`; a literal
+`/apps/<name>` in the command is rewritten to the real prefix. Apps also receive
+`OPENCODE_APP_PREFIX`. The `deploy-app` skill (`container/skills/deploy-app`) teaches
+the agent this flow.
+
 ## Pod restarts
 
 Detached apps stay up for the life of the pod. The registry (and each app's

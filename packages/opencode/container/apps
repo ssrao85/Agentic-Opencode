@@ -116,6 +116,43 @@ async function freePort(wanted, selfName) {
   die(`no free port available in ${PORT_MIN}-${PORT_MAX}`)
 }
 
+// The URL slug for an app named `requested` deployed from `dir`. The registry is
+// shared by every workspace, so the same name from two workspaces must not take
+// over one URL. Rules:
+//   - redeploying from the same folder keeps that app's slug (stable URL);
+//   - a free name is used as-is;
+//   - a name held by an app from another folder gets the next free -2, -3, ...
+function slugFor(requested, dir) {
+  const reg = readRegistry()
+  const owns = (slug) => reg[slug] && reg[slug].cwd === dir && (reg[slug].requested || slug) === requested
+  if (owns(requested)) return requested
+  const mine = Object.keys(reg).find((slug) => slug !== requested && owns(slug))
+  if (mine) return mine
+  if (!reg[requested]) return requested
+  for (let n = 2; ; n++) if (!reg[`${requested}-${n}`]) return `${requested}-${n}`
+}
+
+// Fill the command's placeholders: {port}, {name} (the slug) and {prefix} (/apps/<slug>).
+// Commands written for the requested name (e.g. `--root-path /apps/<requested>`) are
+// rewritten to the real prefix when the slug had to change.
+function fillCommand(cmd, port, slug, requested) {
+  const prefix = `/apps/${slug}`
+  const literal = requested && requested !== slug ? new RegExp(`/apps/${requested}(?![\\w-])`, "g") : undefined
+  return cmd.map((arg) => {
+    const filled = arg.split("{port}").join(String(port)).split("{prefix}").join(prefix).split("{name}").join(slug)
+    return literal ? filled.replace(literal, prefix) : filled
+  })
+}
+
+function announceSlug(requested, slug) {
+  if (requested === slug) return
+  const other = readRegistry()[requested]
+  console.log(
+    `note: /apps/${requested}/ is already used by an app from ${(other && other.cwd) || "another folder"}; ` +
+      `this app is deployed as /apps/${slug}/`,
+  )
+}
+
 function add(name, p) {
   if (!validName(name)) die(`invalid name: ${name} (use letters, digits, - and _)`)
   const prt = intPort(p)
@@ -126,7 +163,7 @@ function add(name, p) {
   console.log(`registered ${name} -> 127.0.0.1:${prt}   open: ${publicUrl(name)}`)
 }
 
-async function run(name, wantedPort, cmd, cwd, restoring = false) {
+async function run(name, wantedPort, cmd, cwd, restoring = false, requested = undefined) {
   if (!validName(name)) die(`invalid name: ${name}`)
   if (!cmd.length) die("missing command — put it after `--`")
   // Record the working dir so `apps restore` relaunches from the same place
@@ -135,11 +172,14 @@ async function run(name, wantedPort, cmd, cwd, restoring = false) {
   const existing = readRegistry()[name]
   // Redeploying the SAME app: stop its old instance so we don't leak a duplicate.
   // Other apps are never touched.
-  if (existing && alive(existing.pid)) stop(existing.pid)
+  if (existing && alive(existing.pid)) {
+    stop(existing.pid)
+    // Give the old process a moment to release its port so the app keeps it.
+    for (let i = 0; i < 30 && !(await canBind(existing.port)); i++) await new Promise((r) => setTimeout(r, 100))
+  }
   // Auto-allocate a free port so a new app never collides with a running one.
   const prt = await freePort(wantedPort ?? (existing && existing.port), name)
-  // Substitute {port} in the command with the chosen port.
-  const finalCmd = cmd.map((a) => a.split("{port}").join(String(prt)))
+  const finalCmd = fillCommand(cmd, prt, name, requested)
 
   fs.mkdirSync(LOG_DIR, { recursive: true })
   const logFile = path.join(LOG_DIR, `${name}.log`)
@@ -169,6 +209,8 @@ async function run(name, wantedPort, cmd, cwd, restoring = false) {
     cwd: workdir,
     log: logFile,
     deployedAt: restoring && kept.deployedAt ? kept.deployedAt : Date.now(),
+    // The name the app was deployed under; differs from the slug after a collision.
+    requested: requested || kept.requested || name,
   }
   writeRegistry(reg)
   console.log(`launched ${name} (pid ${child.pid}) -> 127.0.0.1:${prt}`)
@@ -179,7 +221,7 @@ async function run(name, wantedPort, cmd, cwd, restoring = false) {
 // Auto-detect how to launch the app in `dir` and expose it as /apps/<name>/.
 // Returns { framework, cmd } ready for run(), { framework, hint } for a manual
 // command, or null. Uses {port} placeholders that run() substitutes.
-function detectDeploy(dir, name) {
+function detectDeploy(dir, name, slug = name) {
   const has = (f) => fs.existsSync(path.join(dir, f))
   const read = (f) => {
     try {
@@ -188,7 +230,7 @@ function detectDeploy(dir, name) {
       return ""
     }
   }
-  const prefix = `/apps/${name}`
+  const prefix = `/apps/${slug}`
 
   // --- Python ASGI (FastAPI / Starlette / Quart) — fully automatic ---
   // Prefer <name>.py so multiple apps in one folder deploy by name.
@@ -242,16 +284,18 @@ function detectDeploy(dir, name) {
 async function deploy(name) {
   if (!validName(name)) die(`invalid name: ${name} (use letters, digits, - and _)`)
   const dir = process.cwd()
-  const found = detectDeploy(dir, name)
+  const slug = slugFor(name, dir)
+  const found = detectDeploy(dir, name, slug)
   if (!found)
     die(
       `could not auto-detect an app in ${dir}.\n` +
-        `Deploy it explicitly:  apps run ${name} -- <start command with --port {port} and prefix /apps/${name}>`,
+        `Deploy it explicitly:  apps run ${name} -- <start command with --port {port} and prefix {prefix}>`,
     )
   if (!found.cmd)
-    die(`detected ${found.framework} — deploy it with:\n  apps run ${name} -- ${found.hint}`)
+    die(`detected ${found.framework} — deploy it with:\n  apps run ${name} -- ${found.hint.split(`/apps/${slug}`).join("{prefix}")}`)
   console.log(`detected ${found.framework} in ${dir}`)
-  await run(name, undefined, found.cmd, dir)
+  announceSlug(name, slug)
+  await run(slug, undefined, found.cmd, dir, false, name)
 }
 
 function list() {
@@ -377,8 +421,18 @@ async function main() {
       const head = sep === -1 ? rest : rest.slice(0, sep)
       const cmd = sep === -1 ? [] : rest.slice(sep + 1)
       const name = head[0]
+      if (!validName(name)) die(`invalid name: ${name} (use letters, digits, - and _)`)
       const wanted = intPort(head[1]) // optional; undefined -> auto-allocate a free port
-      await run(name, wanted, cmd)
+      const slug = slugFor(name, process.cwd())
+      announceSlug(name, slug)
+      await run(slug, wanted, cmd, undefined, false, name)
+      break
+    }
+    case "slug": {
+      if (!validName(rest[0])) die(`invalid name: ${rest[0]} (use letters, digits, - and _)`)
+      const slug = slugFor(rest[0], process.cwd())
+      console.log(slug)
+      console.log(`  url: ${publicUrl(slug)}   prefix: /apps/${slug}`)
       break
     }
     case "list":
@@ -418,8 +472,11 @@ usage:
                                        prefix-aware, launches it on a free port, and registers it.
                                        The one-command way to expose an app.
   apps run <name> [port] -- <cmd...>   manual deploy: launch a detached app on a FREE port and
-                                       register it. Omit [port] to auto-pick; put {port} in <cmd>
-                                       for the chosen port. Never collides with or kills other apps.
+                                       register it. Omit [port] to auto-pick. In <cmd>, {port} is
+                                       the chosen port, {prefix} is /apps/<slug>, {name} the slug.
+                                       Never collides with or kills other apps.
+  apps slug <name>                     print the URL slug <name> gets when deployed from this
+                                       folder (<name>, or <name>-2, ... if another folder holds it)
   apps add <name> <port>               register an already-running app
   apps list                            list registered apps + status
   apps start <name>                    relaunch a stopped app with its recorded command and port
