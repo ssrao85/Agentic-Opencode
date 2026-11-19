@@ -41,13 +41,36 @@ apps deploy <name>    # <name>: short kebab-case, e.g. aramco-dashboard
 ```
 
 `apps deploy` auto-detects the app, makes it prefix-aware for its slug, launches it
-on a free port, registers it, and prints the URL on its `open:` line. For FastAPI it
-runs `uvicorn <module>:<app> --host 127.0.0.1 --port <free> --root-path /apps/<slug>`,
-preferring `<name>.py` (so multiple apps in one folder deploy by name). Static sites
-(`index.html`) are served as-is. Then jump to step 5 (verify) and 6 (URL).
+on a free port, registers it, waits until it answers, and prints the URL on its
+`open:` line. It handles:
+
+- **FastAPI / ASGI**: `uvicorn <module>:<app> … --root-path /apps/<slug>`, preferring
+  `<name>.py` (so multiple apps in one folder deploy by name).
+- **Built front-ends** (`dist/`, `build/` or `out/` with an `index.html`): served
+  as static files. See "Front-end apps" below.
+- **Static sites** (`index.html` in the folder).
+
+Success looks like `ready: <slug> is answering (HTTP 200)`. If it prints an error
+or exits non-zero, fix what it says and run it again. Then go to step 6 (URL).
 
 If `apps deploy` can't auto-detect your app, it prints the exact `apps run` command —
 use the manual steps below.
+
+## Front-end apps (React, Vue, Svelte with Vite, Create React App, …)
+
+Build them and let `apps deploy` serve the build. Do not run a dev server and do not
+use `npx serve`, `http-server` or similar.
+
+1. Make asset paths **relative**, because the app lives under `/apps/<slug>/`:
+   - Vite: `base: './'` in `vite.config.*`
+   - Create React App: `"homepage": "."` in `package.json`
+   - Client-side routing: use hash routing (`HashRouter`, `createWebHashHistory`)
+2. Fetch data with relative URLs or full `https://` URLs, never `/api/...`.
+3. `npm install && npm run build`
+4. `apps deploy <name>` from the folder that contains `package.json`.
+
+`apps deploy` refuses a build whose `index.html` still loads `/assets/...` and tells
+you what to change.
 
 ## Manual deploy — `apps run` (custom apps)
 
@@ -74,7 +97,7 @@ use the manual steps below.
    | Flask / gunicorn | `env SCRIPT_NAME={prefix} gunicorn …` (or `ProxyFix`) |
    | Streamlit | `--server.baseUrlPath {prefix}` |
    | Gradio | `demo.launch(root_path=os.environ["OPENCODE_APP_PREFIX"])` |
-   | Vite | `base: './'` (relative, works under any slug) or the printed prefix + `/` |
+   | Vite / CRA | build and use `apps deploy` (see "Front-end apps") |
    | Next.js | `basePath: process.env.OPENCODE_APP_PREFIX` |
    | Plain Node / Express | mount the router at `process.env.OPENCODE_APP_PREFIX`, or read `X-Forwarded-Prefix` |
 
@@ -102,17 +125,20 @@ use the manual steps below.
    **same `<name>` from the same folder** replaces just that app; other apps are
    never touched.
 
-5. **Verify** from inside the container, using the slug the CLI printed:
+5. **Verify.** `apps run`/`apps deploy` already wait for the app and print
+   `ready: … (HTTP 200)`, or the crash and its last log lines with a non-zero exit.
+   To check again through opencode, use the slug the CLI printed (not the app's port):
    ```sh
    apps list
    curl -s -u opencode:"$OPENCODE_SERVER_PASSWORD" http://127.0.0.1:3000/apps/<slug>/ | head
    ```
-   Expect the app's own response. Troubleshoot:
+   Troubleshoot:
    - **"unknown app"** → it is not in the registry. You started the server without
      `apps run`. Stop that stray process and relaunch it via `apps run <name> -- …`.
    - **opencode UI** instead of the app → wrong slug; check `apps list`.
-   - assets or API calls 404 → an absolute path ignores the prefix; make it relative.
-   - app errors → read `/all-workspaces/apps-logs/<slug>.log`.
+   - blank page, assets or API calls 404 → an absolute path ignores the prefix; make
+     it relative and rebuild.
+   - app errors → `apps logs <slug>` (use this instead of reading the log file).
 
 6. **Give the user the complete URL as a clickable link that opens in a new tab.**
    - Reuse the exact `open:` line from the CLI output. It is absolute
@@ -131,6 +157,7 @@ Users can do all of this from the **Apps** tab. From the shell:
 
 ```sh
 apps list                          # registered apps + live status
+apps logs <slug>                   # last 50 log lines
 apps stop <slug>                   # stop it; stays stopped across restarts
 apps start <slug>                  # start it again with its recorded command and port
 apps set <slug> auto-restart on    # relaunch it automatically if it crashes
@@ -140,7 +167,7 @@ apps restore                       # relaunch registered apps that aren't runnin
 
 ## Notes
 
-- Registry: `/all-workspaces/apps.json`. Logs: `/all-workspaces/apps-logs/<slug>.log`.
+- Registry: `/all-workspaces/apps.json`. Logs: `apps logs <slug>`.
   Both live on the persistent volume, so registrations survive across sessions.
 - Bind apps to **127.0.0.1** only — they must be reachable solely through opencode.
 - After a **pod restart** the container runs `apps restore` automatically, so

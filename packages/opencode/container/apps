@@ -13,6 +13,7 @@
 // so it lives on the persistent volume alongside the workspaces.
 
 import fs from "node:fs"
+import http from "node:http"
 import net from "node:net"
 import path from "node:path"
 import { spawn } from "node:child_process"
@@ -195,6 +196,8 @@ async function run(name, wantedPort, cmd, cwd, restoring = false, requested = un
   // long-running `apps supervise` loop instead of failing just this app.
   child.once("error", (err) => console.error(`apps: ${name}: ${err.message}`))
   if (!child.pid) throw new Error(`could not start ${name}: ${finalCmd[0]} not found`)
+  let exited = false
+  child.once("exit", () => (exited = true))
   child.unref()
   const reg = readRegistry()
   // Keep fields stored by other commands on the entry (e.g. autoRestart).
@@ -215,7 +218,43 @@ async function run(name, wantedPort, cmd, cwd, restoring = false, requested = un
   writeRegistry(reg)
   console.log(`launched ${name} (pid ${child.pid}) -> 127.0.0.1:${prt}`)
   console.log(`  open: ${publicUrl(name)}`)
-  console.log(`  logs: ${logFile}`)
+  console.log(`  logs: apps logs ${name}`)
+  if (!restoring) await waitReady(name, prt, () => exited, logFile)
+}
+
+// After a deploy, wait until the app answers HTTP on its port, so a crash at startup is
+// reported right here (non-zero exit + log tail) instead of as a broken URL later.
+async function waitReady(name, port, hasExited, logFile, seconds = 20) {
+  for (let i = 0; i < seconds * 2; i++) {
+    if (hasExited()) break
+    const status = await new Promise((resolve) => {
+      const req = http.get({ host: "127.0.0.1", port, path: "/", timeout: 1000 }, (res) => {
+        res.resume()
+        resolve(res.statusCode)
+      })
+      req.on("error", () => resolve(0))
+      req.on("timeout", () => req.destroy())
+    })
+    if (status) {
+      if (status >= 500) console.log(`warning: ${name} answers but returns HTTP ${status}; check \`apps logs ${name}\``)
+      else console.log(`ready: ${name} is answering (HTTP ${status})`)
+      return
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+  console.error(
+    `apps: ${name} ${hasExited() ? "exited during startup" : `is not answering on port ${port} after ${seconds}s`}. Last log lines:`,
+  )
+  console.error(tail(logFile, 20))
+  process.exitCode = 1
+}
+
+function tail(file, lines) {
+  try {
+    return fs.readFileSync(file, "utf8").trimEnd().split("\n").slice(-lines).join("\n")
+  } catch {
+    return "(no log yet)"
+  }
 }
 
 // Auto-detect how to launch the app in `dir` and expose it as /apps/<name>/.
@@ -256,6 +295,13 @@ function detectDeploy(dir, name, slug = name) {
     }
   }
 
+  // --- Built front-end (Vite, CRA, Next export ...) — serve the build output ---
+  // Preferred over a dev server: no extra process tree, no dev-server base config.
+  for (const out of ["dist", "build", "out"]) {
+    if (!has(path.join(out, "index.html"))) continue
+    return staticSite(path.join(dir, out), read(path.join(out, "index.html")), `${out}/`, prefix)
+  }
+
   // --- Node — needs a base-path config, so hand back a command ---
   if (has("package.json")) {
     let scripts = {}
@@ -271,14 +317,29 @@ function detectDeploy(dir, name, slug = name) {
   }
 
   // --- Static site — proxy strips the prefix, so serve the folder as-is ---
-  if (has("index.html")) {
-    return {
-      framework: "static",
-      cmd: [pythonBin(), "-m", "http.server", "{port}", "--bind", "127.0.0.1", "--directory", dir],
-    }
-  }
+  if (has("index.html")) return staticSite(dir, read("index.html"), "", prefix)
 
   return null
+}
+
+// Serve a static folder. opencode strips /apps/<slug> before forwarding, so files are
+// served from the folder root; but the browser still sees /apps/<slug>/, so the page
+// must load its assets with relative paths. Absolute ones (/assets/x.js) would hit
+// opencode itself, so refuse with the fix instead of deploying a blank page.
+function staticSite(dir, html, label, prefix) {
+  const absolute = [...html.matchAll(/\b(?:src|href)\s*=\s*["'](\/(?!\/)[^"']*)["']/g)].map((m) => m[1])
+  if (absolute.length)
+    return {
+      framework: `static (${label || "./"}index.html)`,
+      error:
+        `${label}index.html loads ${absolute.slice(0, 3).join(", ")} from absolute paths, which break under ${prefix}/.\n` +
+        `Make them relative and rebuild: Vite \`base: './'\`, Create React App \`"homepage": "."\`, ` +
+        `plain HTML \`./assets/...\`. Then run \`apps deploy\` again.`,
+    }
+  return {
+    framework: label ? `static build (${label})` : "static",
+    cmd: [pythonBin(), "-m", "http.server", "{port}", "--bind", "127.0.0.1", "--directory", dir],
+  }
 }
 
 async function deploy(name) {
@@ -291,6 +352,7 @@ async function deploy(name) {
       `could not auto-detect an app in ${dir}.\n` +
         `Deploy it explicitly:  apps run ${name} -- <start command with --port {port} and prefix {prefix}>`,
     )
+  if (found.error) die(`detected ${found.framework}, but it cannot be served under its prefix yet:\n${found.error}`)
   if (!found.cmd)
     die(`detected ${found.framework} — deploy it with:\n  apps run ${name} -- ${found.hint.split(`/apps/${slug}`).join("{prefix}")}`)
   console.log(`detected ${found.framework} in ${dir}`)
@@ -428,6 +490,12 @@ async function main() {
       await run(slug, wanted, cmd, undefined, false, name)
       break
     }
+    case "logs": {
+      const e = readRegistry()[rest[0]]
+      if (!e) die(`no such app: ${rest[0]}`)
+      console.log(tail(e.log || path.join(LOG_DIR, `${rest[0]}.log`), intPort(rest[1]) ?? 50))
+      break
+    }
     case "slug": {
       if (!validName(rest[0])) die(`invalid name: ${rest[0]} (use letters, digits, - and _)`)
       const slug = slugFor(rest[0], process.cwd())
@@ -475,6 +543,7 @@ usage:
                                        register it. Omit [port] to auto-pick. In <cmd>, {port} is
                                        the chosen port, {prefix} is /apps/<slug>, {name} the slug.
                                        Never collides with or kills other apps.
+  apps logs <slug> [lines]             show the end of the app's log (default 50 lines)
   apps slug <name>                     print the URL slug <name> gets when deployed from this
                                        folder (<name>, or <name>-2, ... if another folder holds it)
   apps add <name> <port>               register an already-running app

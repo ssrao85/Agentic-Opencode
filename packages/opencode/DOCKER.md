@@ -96,6 +96,10 @@ for example with a free OpenRouter model:
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
+  // OPENCODE_CONFIG_ONLY turns off automatic skill folders, so list them here:
+  // /.agents/skills ships in the image (deploy-app); /.config/opencode/skills holds
+  // the skills synced from GLOBAL_SKILLS_DIRETORY_SOURCE.
+  "skills": { "paths": ["/.agents/skills", "/.config/opencode/skills"] },
   "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
   "small_model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
   "provider": {
@@ -262,6 +266,7 @@ before, remove it after the rollout (and any `command`/`args` override added for
 | `lockfile had changes, but lockfile is frozen` | `bun.lock` is out of date; run `bun install` without `--frozen-lockfile` and commit the lockfile. |
 | arm64 build fails on `pymupdf` / `libclang` | Build `--platform linux/amd64` (step 4). |
 | Logs show `Required configuration file does not exist` | `OPENCODE_CONFIG_ONLY` points to a missing or empty file (step 5). |
+| The agent starts servers itself and apps show `unknown app` | The `deploy-app` skill is not loaded. With `OPENCODE_CONFIG_ONLY`, add `"skills": { "paths": ["/.agents/skills"] }` to the config, restart, and check with `docker exec opencode sh -c 'cd /all-workspaces && opencode debug skill' \| grep name`. |
 | Chat reply stays empty | Check `docker logs opencode 2>&1 \| grep ERROR`; usually a provider key or quota problem (step 7). |
 | `EACCES: permission denied, mkdir '/.npm'` warnings | Older images only: the image now sets `NPM_CONFIG_CACHE=/tmp/.npm`. For an older image, add `-e NPM_CONFIG_CACHE=/tmp/.npm`. |
 | Apps panel shows `apps CLI failed` | opencode cannot run the `apps` CLI. It ships in the image at `/usr/local/bin/apps`; set `OPENCODE_APPS_CLI` if it lives elsewhere. |
