@@ -118,7 +118,7 @@ and can Open / Start / Stop / Remove apps and toggle **Auto-restart**.
   record them with `workspace` (first folder under `OPENCODE_WORKSPACE_ROOT`).
   Apps deployed earlier show the workspace derived from their folder.
 - Filter by **This workspace / All workspaces**, open **Logs** (last 120 lines),
-  **Copy link**; the Apps tab label shows how many apps are running.
+  **Copy link**.
 - The image runs `tini` as PID 1. Apps are detached and re-parented to PID 1 when
   the command that launched them exits; tini reaps them when they exit, so a
   crashed app shows as stopped instead of lingering as a zombie.

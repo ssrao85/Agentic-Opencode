@@ -1,6 +1,6 @@
 ---
 name: deploy-app
-description: Deploy, run, start, launch, serve, preview, open, host, publish, or expose an app the user built so it is reachable under /apps/<slug>/. Use WHENEVER the user wants to run, start, deploy, preview, or see a web app, dashboard or server they made — FastAPI/Flask/Django, Vite/React, Next.js, Streamlit, Gradio, or plain Node/static. opencode is the only port the platform exposes; it reverse-proxies /apps/<slug>/* to the app, so an app must be launched via the `apps` CLI to be reachable. Starting a server directly does NOT expose it and the port is unreachable.
+description: Use WHENEVER you create, build, scaffold, change or fix a web app, dashboard, calculator, website, UI, API or server, and whenever the user wants to run, start, deploy, preview, open, host, publish, share or see one — FastAPI/Flask/Django, React/Vue/Svelte with Vite, Next.js, Streamlit, Gradio, or plain Node/static. Building it is not done until it is deployed with the `apps` CLI and the user has its /apps/<slug>/ link. opencode is the only port the platform exposes; it reverse-proxies /apps/<slug>/* to the app. localhost:<port> links and dev servers (npm run dev, vite, uvicorn started by hand) are NOT reachable by the user.
 ---
 
 # Deploy an app under /apps/<slug>/
@@ -12,6 +12,12 @@ description: Deploy, run, start, launch, serve, preview, open, host, publish, or
 > `npm run dev`, `python -m http.server`, a trailing `&`, `nohup` — the app is **NOT**
 > exposed: its URL returns **"unknown app"** and the port is unreachable.
 > **Never start a web server yourself.**
+>
+> **Finish every web app with a deploy.** When you create or change an app the user will
+> look at, the task ends with `apps deploy` (or `apps run`) and the `/apps/<slug>/` link
+> the CLI printed. **Never tell the user `http://localhost:<port>`** (5173, 3000, 8000, …):
+> the user's browser is not inside this container, so those links never open. Do not run
+> `npm run dev`, `vite`, `npm start` or `vite preview` to "show" an app.
 
 The platform (OpenShift) exposes **only opencode's port**. opencode reverse-proxies
 `/apps/<slug>/*` to a loopback app in the same container. There is no separate

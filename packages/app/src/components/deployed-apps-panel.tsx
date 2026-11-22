@@ -21,23 +21,6 @@ const REFRESH_MS = 5000
 type Status = "all" | DeployedApp["status"]
 type Scope = "all" | "workspace"
 
-// Shared by the Apps tab label (running count) and the panel; same key, one request.
-export function useDeployedApps(paused: () => boolean = () => false) {
-  const serverSDK = useServerSDK()
-  const server = useServer()
-  const language = useLanguage()
-  return useQuery(() => ({
-    queryKey: ["deployed-apps", server.current?.http.url ?? "none"] as const,
-    queryFn: async () => {
-      const response = await serverSDK().client.deployedApp.list()
-      if (!response.data) throw new Error(errorMessage(response.error) ?? language.t("common.requestFailed"))
-      return response.data
-    },
-    refetchInterval: () => (paused() ? false : REFRESH_MS),
-    refetchIntervalInBackground: false,
-  }))
-}
-
 // Deployed Apps list, shown as the Apps tab of the session side panel.
 export function DeployedAppsPanel() {
   const serverSDK = useServerSDK()
@@ -53,7 +36,16 @@ export function DeployedAppsPanel() {
     confirming: undefined as string | undefined,
     logs: {} as Record<string, string | undefined>,
   })
-  const apps = useDeployedApps(() => !!state.busy)
+  const apps = useQuery(() => ({
+    queryKey: ["deployed-apps", server.current?.http.url ?? "none"] as const,
+    queryFn: async () => {
+      const response = await serverSDK().client.deployedApp.list()
+      if (!response.data) throw new Error(errorMessage(response.error) ?? language.t("common.requestFailed"))
+      return response.data
+    },
+    refetchInterval: () => (state.busy ? false : REFRESH_MS),
+    refetchIntervalInBackground: false,
+  }))
 
   // The open chat's project folder; apps deployed from it (or living inside it) belong here.
   const directory = createMemo(() => decode64(session.params.dir))
