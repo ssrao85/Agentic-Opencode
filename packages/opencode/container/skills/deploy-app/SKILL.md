@@ -18,6 +18,11 @@ description: Use WHENEVER you create, build, scaffold, change or fix a web app, 
 > the CLI printed. **Never tell the user `http://localhost:<port>`** (5173, 3000, 8000, …):
 > the user's browser is not inside this container, so those links never open. Do not run
 > `npm run dev`, `vite`, `npm start` or `vite preview` to "show" an app.
+>
+> **One app, one folder, one deploy.** A request for a new app ("create a dictionary")
+> gets its **own folder** and its own `apps deploy <name>`, even when another app already
+> exists in the workspace. Never add a new app into an existing app's code. After
+> **changing** an app, rebuild it and deploy it again so the live URL shows the change.
 
 The platform (OpenShift) exposes **only opencode's port**. opencode reverse-proxies
 `/apps/<slug>/*` to a loopback app in the same container. There is no separate
@@ -77,6 +82,38 @@ use `npx serve`, `http-server` or similar.
 
 `apps deploy` refuses a build whose `index.html` still loads `/assets/...` and tells
 you what to change.
+
+## Full-stack apps (React front end + API)
+
+Ship them as **one app**: a FastAPI backend that serves the API **and** the built
+front end, deployed once.
+
+```
+<app>/
+  frontend/          # Vite + React; vite.config: base: './'; fetch('./api/...')
+  main.py            # FastAPI: API routes under /api, then the built front end
+```
+
+```python
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+app = FastAPI()
+
+@app.get("/api/define/{word}")
+def define(word: str): ...
+
+# Last: serve the React build for every other path.
+app.mount("/", StaticFiles(directory="frontend/dist", html=True), name="frontend")
+```
+
+```sh
+cd <app>/frontend && npm install && npm run build
+cd <app> && apps deploy <name>     # detects FastAPI, runs uvicorn with --root-path {prefix}
+```
+
+The front end must call the API with **relative** URLs (`./api/define/word`), never
+`/api/...` or `http://localhost:8000`, so it works under `/apps/<slug>/`.
 
 ## Manual deploy — `apps run` (custom apps)
 
