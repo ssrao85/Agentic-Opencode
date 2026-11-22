@@ -32,7 +32,7 @@ import {
 } from "@/pages/session/helpers"
 import { setSessionHandoff } from "@/pages/session/handoff"
 import { APPS_TAB, appsTabRequested, clearAppsTabRequest } from "@/pages/session/apps-tab"
-import { DeployedAppsPanel } from "@/components/deployed-apps-panel"
+import { DeployedAppsPanel, useDeployedApps } from "@/components/deployed-apps-panel"
 import { useSessionLayout } from "@/pages/session/session-layout"
 
 type RenderDiff = (SnapshotFileDiff & { file: string }) | VcsFileDiff
@@ -159,6 +159,10 @@ export function SessionSidePanel(props: {
 
   const fileTreeTab = () => layout.fileTree.tab()
 
+  // Running apps, shown next to the Apps tab label like the Review change count.
+  const deployedApps = useDeployedApps()
+  const runningApps = () => deployedApps.data?.filter((app) => app.status === "running").length ?? 0
+
   // The sidebar's Deployed Apps button asks for the Apps tab; open the panel on it.
   createEffect(() => {
     if (!appsTabRequested() || !reviewTab()) return
@@ -282,7 +286,14 @@ export function SessionSidePanel(props: {
                           </Tabs.Trigger>
                         </Show>
                         <Show when={reviewTab()}>
-                          <Tabs.Trigger value={APPS_TAB}>{language.t("session.tab.apps")}</Tabs.Trigger>
+                          <Tabs.Trigger value={APPS_TAB}>
+                            <div class="flex items-center gap-1.5">
+                              <div>{language.t("session.tab.apps")}</div>
+                              <Show when={runningApps()}>
+                                <div>{runningApps()}</div>
+                              </Show>
+                            </div>
+                          </Tabs.Trigger>
                         </Show>
                         <Show when={contextOpen()}>
                           <Tabs.Trigger

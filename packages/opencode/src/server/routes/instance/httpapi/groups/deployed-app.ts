@@ -17,6 +17,7 @@ export const DeployedAppPaths = {
   app: "/deployed-app/:name",
   start: "/deployed-app/:name/start",
   stop: "/deployed-app/:name/stop",
+  logs: "/deployed-app/:name/logs",
 } as const
 
 export const DeployedAppApi = HttpApi.make("deployedApp").add(
@@ -51,6 +52,17 @@ export const DeployedAppApi = HttpApi.make("deployedApp").add(
           identifier: "deployedApp.stop",
           summary: "Stop deployed app",
           description: "Stop a running app and keep it stopped across restarts until it is started again.",
+        }),
+      ),
+      HttpApiEndpoint.get("logs", DeployedAppPaths.logs, {
+        params: NameParams,
+        success: described(DeployedApp.Logs, "Last lines of the app's log"),
+        error: [ApiNotFoundError, ConflictError],
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "deployedApp.logs",
+          summary: "Deployed app logs",
+          description: "Return the last lines of the app's log file.",
         }),
       ),
       HttpApiEndpoint.patch("update", DeployedAppPaths.app, {

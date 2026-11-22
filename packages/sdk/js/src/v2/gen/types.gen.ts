@@ -158,6 +158,10 @@ export type DeployedApp = {
   deployedAt?: number
   autoRestart: boolean
   startable: boolean
+  workspace?: string
+  directory?: string
+  project?: string
+  sessionID?: string
 }
 
 export type NotFoundError = {
@@ -171,6 +175,11 @@ export type ConflictError = {
   _tag: "ConflictError"
   message: string
   resource?: string
+}
+
+export type DeployedAppLogs = {
+  name: string
+  lines: string
 }
 
 export type SnapshotFileDiff = {
@@ -5469,6 +5478,41 @@ export type DeployedAppStopResponses = {
 }
 
 export type DeployedAppStopResponse = DeployedAppStopResponses[keyof DeployedAppStopResponses]
+
+export type DeployedAppLogsData = {
+  body?: never
+  path: {
+    name: string
+  }
+  query?: never
+  url: "/deployed-app/{name}/logs"
+}
+
+export type DeployedAppLogsErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+  /**
+   * ConflictError
+   */
+  409: ConflictError
+}
+
+export type DeployedAppLogsError = DeployedAppLogsErrors[keyof DeployedAppLogsErrors]
+
+export type DeployedAppLogsResponses = {
+  /**
+   * Last lines of the app's log
+   */
+  200: DeployedAppLogs
+}
+
+export type DeployedAppLogsResponse = DeployedAppLogsResponses[keyof DeployedAppLogsResponses]
 
 export type DeployedAppRemoveData = {
   body?: never

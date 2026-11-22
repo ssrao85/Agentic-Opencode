@@ -21,7 +21,14 @@ import { schemaErrorLayer } from "../../src/server/routes/instance/httpapi/middl
 import { tmpdir } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
-const ENV = ["OPENCODE_APPS_REGISTRY", "OPENCODE_APPS_LOG_DIR", "OPENCODE_APPS_CLI"] as const
+const ENV = [
+  "OPENCODE_APPS_REGISTRY",
+  "OPENCODE_APPS_LOG_DIR",
+  "OPENCODE_APPS_CLI",
+  "OPENCODE_WORKSPACE_ROOT",
+  "OPENCODE_SESSION_ID",
+  "OPENCODE_PROJECT_DIR",
+] as const
 const previous = ENV.map((key) => [key, process.env[key]] as const)
 afterEach(() => {
   previous.forEach(([key, value]) => {
@@ -157,6 +164,40 @@ describe("DeployedApp", () => {
       const removed = yield* HttpClient.del("/deployed-app/demo")
       expect(removed.status).toBe(200)
       expect(yield* Effect.promise(() => Bun.file(file).json())).toEqual({})
+      yield* Effect.promise(() => tmp[Symbol.asyncDispose]())
+    }),
+  )
+
+  it.live("records the deploying workspace and chat, and serves the app's logs", () =>
+    Effect.gen(function* () {
+      const tmp = yield* Effect.promise(() => tmpdir())
+      const workspace = path.join(tmp.path, "ws-1")
+      const appDir = path.join(workspace, "site")
+      yield* Effect.promise(() => Bun.write(path.join(appDir, "index.html"), "<p>hi</p>"))
+      const file = yield* Effect.promise(() =>
+        registry(tmp.path, { legacy: { port: 8000, cwd: path.join(workspace, "old") } }),
+      )
+      process.env["OPENCODE_WORKSPACE_ROOT"] = tmp.path
+      process.env["OPENCODE_SESSION_ID"] = "ses_test"
+      process.env["OPENCODE_PROJECT_DIR"] = workspace
+      yield* Effect.promise(() => Bun.$`${process.env["OPENCODE_APPS_CLI"]!} deploy site`.cwd(appDir).quiet())
+
+      const apps = (yield* (yield* HttpClient.get("/deployed-app")).json) as Array<Record<string, unknown>>
+      expect(apps.find((app) => app.name === "site")).toMatchObject({
+        workspace: "ws-1",
+        directory: appDir,
+        project: workspace,
+        sessionID: "ses_test",
+      })
+      // Apps deployed before origins were recorded get their workspace from their folder.
+      expect(apps.find((app) => app.name === "legacy")).toMatchObject({ workspace: "ws-1" })
+
+      const logs = yield* HttpClient.get("/deployed-app/site/logs")
+      expect(logs.status).toBe(200)
+      expect(yield* logs.json).toMatchObject({ name: "site" })
+
+      yield* HttpClient.del("/deployed-app/site")
+      expect(Object.keys(yield* Effect.promise(() => Bun.file(file).json()))).toEqual(["legacy"])
       yield* Effect.promise(() => tmp[Symbol.asyncDispose]())
     }),
   )

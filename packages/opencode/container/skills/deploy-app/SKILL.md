@@ -153,7 +153,10 @@ you what to change.
 
 ## Managing deployed apps
 
-Users can do all of this from the **Apps** tab. From the shell:
+Users can do all of this from the **Apps** tab, which also shows each app's workspace,
+links back to the chat that deployed it, and shows its logs. A deploy from this chat is
+linked automatically (opencode passes `OPENCODE_SESSION_ID` and `OPENCODE_PROJECT_DIR`
+to your commands). From the shell:
 
 ```sh
 apps list                          # registered apps + live status

@@ -20,6 +20,7 @@ import { spawn } from "node:child_process"
 
 const REGISTRY = process.env.OPENCODE_APPS_REGISTRY || "/all-workspaces/apps.json"
 const LOG_DIR = process.env.OPENCODE_APPS_LOG_DIR || "/all-workspaces/apps-logs"
+const WORKSPACE_ROOT = process.env.OPENCODE_WORKSPACE_ROOT || "/all-workspaces"
 const PORT_MIN = 8000
 const PORT_MAX = 8999
 
@@ -154,6 +155,20 @@ function announceSlug(requested, slug) {
   )
 }
 
+// Where a deploy came from, so the Apps tab can show the workspace and link back to
+// the chat. opencode's shell tool exports OPENCODE_SESSION_ID and OPENCODE_PROJECT_DIR;
+// a deploy from a plain terminal records only the workspace.
+function origin(dir) {
+  const project = process.env.OPENCODE_PROJECT_DIR || dir
+  const rel = path.relative(WORKSPACE_ROOT, project)
+  const workspace = rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel.split(path.sep)[0] : undefined
+  return {
+    ...(workspace ? { workspace } : {}),
+    ...(process.env.OPENCODE_PROJECT_DIR ? { project: process.env.OPENCODE_PROJECT_DIR } : {}),
+    ...(process.env.OPENCODE_SESSION_ID ? { session: process.env.OPENCODE_SESSION_ID } : {}),
+  }
+}
+
 function add(name, p) {
   if (!validName(name)) die(`invalid name: ${name} (use letters, digits, - and _)`)
   const prt = intPort(p)
@@ -206,6 +221,8 @@ async function run(name, wantedPort, cmd, cwd, restoring = false, requested = un
   const { stopped, ...kept } = reg[name] || {}
   reg[name] = {
     ...kept,
+    // A restore keeps the original deploy's origin; a new deploy records its own.
+    ...(restoring ? {} : origin(workdir)),
     port: prt,
     pid: child.pid,
     cmd: finalCmd,

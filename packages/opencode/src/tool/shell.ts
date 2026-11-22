@@ -419,7 +419,7 @@ export const ShellTool = Tool.define(
       return scan
     })
 
-    const shellEnv = Effect.fn("ShellTool.shellEnv")(function* (ctx: Tool.Context, cwd: string) {
+    const shellEnv = Effect.fn("ShellTool.shellEnv")(function* (ctx: Tool.Context, cwd: string, directory: string) {
       const extra = yield* plugin.trigger(
         "shell.env",
         { cwd, sessionID: ctx.sessionID, callID: ctx.callID },
@@ -427,6 +427,10 @@ export const ShellTool = Tool.define(
       )
       return {
         ...process.env,
+        // Lets commands tell which chat and project ran them, e.g. the `apps` CLI
+        // records them so the Apps tab can link a deployed app back to its chat.
+        OPENCODE_SESSION_ID: ctx.sessionID,
+        OPENCODE_PROJECT_DIR: directory,
         ...extra.env,
       }
     })
@@ -644,7 +648,7 @@ export const ShellTool = Tool.define(
                   shell,
                   command: params.command,
                   cwd,
-                  env: yield* shellEnv(ctx, cwd),
+                  env: yield* shellEnv(ctx, cwd, instanceCtx.directory),
                   timeout,
                   description: params.description,
                 },

@@ -21,7 +21,7 @@ export const deployedAppHandlers = HttpApiBuilder.group(RootHttpApi, "deployedAp
             (error) => new ConflictError({ message: `apps CLI failed: ${error.message}`, resource: "app" }),
           ),
         )
-      if (result.exitCode === 0) return
+      if (result.exitCode === 0) return result.stdout.toString("utf8")
       const message = result.stderr.toString("utf8").trim().replace(/^apps: /, "")
       if (message.startsWith("no such app")) return yield* notFound(message)
       return yield* new ConflictError({ message: message || `apps ${args[0]} failed`, resource: "app" })
@@ -44,6 +44,11 @@ export const deployedAppHandlers = HttpApiBuilder.group(RootHttpApi, "deployedAp
       .handle("update", (ctx) =>
         apps(ctx.params.name, ["set", ctx.params.name, "auto-restart", ctx.payload.autoRestart ? "on" : "off"]).pipe(
           Effect.andThen(info(ctx.params.name)),
+        ),
+      )
+      .handle("logs", (ctx) =>
+        apps(ctx.params.name, ["logs", ctx.params.name, "120"]).pipe(
+          Effect.map((lines) => ({ name: ctx.params.name, lines: lines ?? "" })),
         ),
       )
       .handle("remove", (ctx) => apps(ctx.params.name, ["kill", ctx.params.name]).pipe(Effect.as(true)))

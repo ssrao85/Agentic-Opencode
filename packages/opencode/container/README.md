@@ -112,6 +112,13 @@ and can Open / Start / Stop / Remove apps and toggle **Auto-restart**.
   of the container: every 10 seconds it relaunches apps with auto-restart on that
   exited without `apps stop`.
 - **Remove** stops the app and unregisters it; its files are kept.
+- Each card shows the app's **workspace** and, for apps deployed from a chat, an
+  **Open chat** link to that session. opencode's shell tool exports
+  `OPENCODE_SESSION_ID` and `OPENCODE_PROJECT_DIR`, and `apps run`/`apps deploy`
+  record them with `workspace` (first folder under `OPENCODE_WORKSPACE_ROOT`).
+  Apps deployed earlier show the workspace derived from their folder.
+- Filter by **This workspace / All workspaces**, open **Logs** (last 120 lines),
+  **Copy link**; the Apps tab label shows how many apps are running.
 - The image runs `tini` as PID 1. Apps are detached and re-parented to PID 1 when
   the command that launched them exits; tini reaps them when they exit, so a
   crashed app shows as stopped instead of lingering as a zombie.

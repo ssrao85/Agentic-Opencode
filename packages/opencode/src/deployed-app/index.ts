@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import path from "node:path"
 import { Schema } from "effect"
 
 // Deployed apps are user-launched loopback servers exposed under /apps/<name>/.
@@ -19,7 +20,16 @@ export const Info = Schema.Struct({
   deployedAt: Schema.optional(Schema.Finite),
   autoRestart: Schema.Boolean,
   startable: Schema.Boolean,
+  workspace: Schema.optional(Schema.String).annotate({ description: "Workspace folder under the workspace root" }),
+  directory: Schema.optional(Schema.String).annotate({ description: "Folder the app runs from" }),
+  project: Schema.optional(Schema.String).annotate({ description: "opencode project directory of the deploying chat" }),
+  sessionID: Schema.optional(Schema.String).annotate({ description: "Chat session that deployed the app" }),
 }).annotate({ identifier: "DeployedApp" })
+
+export const Logs = Schema.Struct({
+  name: Schema.String,
+  lines: Schema.String,
+}).annotate({ identifier: "DeployedAppLogs" })
 export type Info = Schema.Schema.Type<typeof Info>
 
 export type Entry = {
@@ -29,6 +39,10 @@ export type Entry = {
   framework?: string
   deployedAt?: number
   autoRestart?: boolean
+  cwd?: string
+  workspace?: string
+  project?: string
+  session?: string
 }
 
 export function registryPath() {
@@ -87,7 +101,21 @@ function toInfo(name: string, entry: Entry): Info {
     ...(typeof entry.deployedAt === "number" ? { deployedAt: entry.deployedAt } : {}),
     autoRestart: entry.autoRestart === true,
     startable: !!entry.cmd?.length,
+    ...(workspaceOf(entry) ? { workspace: workspaceOf(entry) } : {}),
+    ...(entry.cwd ? { directory: entry.cwd } : {}),
+    ...(entry.project ? { project: entry.project } : {}),
+    ...(entry.session ? { sessionID: entry.session } : {}),
   }
+}
+
+// Apps deployed before origins were recorded only have their folder; the workspace is
+// the first folder under the workspace root.
+function workspaceOf(entry: Entry) {
+  if (entry.workspace) return entry.workspace
+  if (!entry.cwd) return undefined
+  const rel = path.relative(process.env["OPENCODE_WORKSPACE_ROOT"] ?? "/all-workspaces", entry.cwd)
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return undefined
+  return rel.split(path.sep)[0]
 }
 
 function alive(pid: number | undefined) {

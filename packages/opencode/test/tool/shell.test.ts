@@ -190,6 +190,20 @@ describe("tool.shell", () => {
     ),
   )
 
+  it.live("tells commands which chat and project ran them", () =>
+    runIn(
+      projectRoot,
+      Effect.gen(function* () {
+        const result = yield* run({
+          command: 'echo "$OPENCODE_SESSION_ID|$OPENCODE_PROJECT_DIR"',
+          description: "Print session and project",
+        })
+        expect(result.metadata.exit).toBe(0)
+        expect(result.metadata.output).toContain(`ses_test|${projectRoot}`)
+      }),
+    ),
+  )
+
   it.live("falls back from terminal-only configured shell", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped({ config: { shell: "fish" } })

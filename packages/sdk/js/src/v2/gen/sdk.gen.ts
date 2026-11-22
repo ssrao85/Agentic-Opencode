@@ -26,6 +26,8 @@ import type {
   ConfigUpdateResponses,
   DeployedAppListErrors,
   DeployedAppListResponses,
+  DeployedAppLogsErrors,
+  DeployedAppLogsResponses,
   DeployedAppRemoveErrors,
   DeployedAppRemoveResponses,
   DeployedAppStartErrors,
@@ -1272,6 +1274,25 @@ export class DeployedApp extends HeyApiClient {
     const params = buildClientParams([parameters], [{ args: [{ in: "path", key: "name" }] }])
     return (options?.client ?? this.client).post<DeployedAppStopResponses, DeployedAppStopErrors, ThrowOnError>({
       url: "/deployed-app/{name}/stop",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Deployed app logs
+   *
+   * Return the last lines of the app's log file.
+   */
+  public logs<ThrowOnError extends boolean = false>(
+    parameters: {
+      name: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams([parameters], [{ args: [{ in: "path", key: "name" }] }])
+    return (options?.client ?? this.client).get<DeployedAppLogsResponses, DeployedAppLogsErrors, ThrowOnError>({
+      url: "/deployed-app/{name}/logs",
       ...options,
       ...params,
     })
