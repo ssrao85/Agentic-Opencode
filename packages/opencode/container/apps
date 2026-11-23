@@ -13,12 +13,14 @@
 // so it lives on the persistent volume alongside the workspaces.
 
 import fs from "node:fs"
+import http from "node:http"
 import net from "node:net"
 import path from "node:path"
 import { spawn } from "node:child_process"
 
 const REGISTRY = process.env.OPENCODE_APPS_REGISTRY || "/all-workspaces/apps.json"
 const LOG_DIR = process.env.OPENCODE_APPS_LOG_DIR || "/all-workspaces/apps-logs"
+const WORKSPACE_ROOT = process.env.OPENCODE_WORKSPACE_ROOT || "/all-workspaces"
 const PORT_MIN = 8000
 const PORT_MAX = 8999
 
@@ -116,6 +118,57 @@ async function freePort(wanted, selfName) {
   die(`no free port available in ${PORT_MIN}-${PORT_MAX}`)
 }
 
+// The URL slug for an app named `requested` deployed from `dir`. The registry is
+// shared by every workspace, so the same name from two workspaces must not take
+// over one URL. Rules:
+//   - redeploying from the same folder keeps that app's slug (stable URL);
+//   - a free name is used as-is;
+//   - a name held by an app from another folder gets the next free -2, -3, ...
+function slugFor(requested, dir) {
+  const reg = readRegistry()
+  const owns = (slug) => reg[slug] && reg[slug].cwd === dir && (reg[slug].requested || slug) === requested
+  if (owns(requested)) return requested
+  const mine = Object.keys(reg).find((slug) => slug !== requested && owns(slug))
+  if (mine) return mine
+  if (!reg[requested]) return requested
+  for (let n = 2; ; n++) if (!reg[`${requested}-${n}`]) return `${requested}-${n}`
+}
+
+// Fill the command's placeholders: {port}, {name} (the slug) and {prefix} (/apps/<slug>).
+// Commands written for the requested name (e.g. `--root-path /apps/<requested>`) are
+// rewritten to the real prefix when the slug had to change.
+function fillCommand(cmd, port, slug, requested) {
+  const prefix = `/apps/${slug}`
+  const literal = requested && requested !== slug ? new RegExp(`/apps/${requested}(?![\\w-])`, "g") : undefined
+  return cmd.map((arg) => {
+    const filled = arg.split("{port}").join(String(port)).split("{prefix}").join(prefix).split("{name}").join(slug)
+    return literal ? filled.replace(literal, prefix) : filled
+  })
+}
+
+function announceSlug(requested, slug) {
+  if (requested === slug) return
+  const other = readRegistry()[requested]
+  console.log(
+    `note: /apps/${requested}/ is already used by an app from ${(other && other.cwd) || "another folder"}; ` +
+      `this app is deployed as /apps/${slug}/`,
+  )
+}
+
+// Where a deploy came from, so the Apps tab can show the workspace and link back to
+// the chat. opencode's shell tool exports OPENCODE_SESSION_ID and OPENCODE_PROJECT_DIR;
+// a deploy from a plain terminal records only the workspace.
+function origin(dir) {
+  const project = process.env.OPENCODE_PROJECT_DIR || dir
+  const rel = path.relative(WORKSPACE_ROOT, project)
+  const workspace = rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel.split(path.sep)[0] : undefined
+  return {
+    ...(workspace ? { workspace } : {}),
+    ...(process.env.OPENCODE_PROJECT_DIR ? { project: process.env.OPENCODE_PROJECT_DIR } : {}),
+    ...(process.env.OPENCODE_SESSION_ID ? { session: process.env.OPENCODE_SESSION_ID } : {}),
+  }
+}
+
 function add(name, p) {
   if (!validName(name)) die(`invalid name: ${name} (use letters, digits, - and _)`)
   const prt = intPort(p)
@@ -126,7 +179,7 @@ function add(name, p) {
   console.log(`registered ${name} -> 127.0.0.1:${prt}   open: ${publicUrl(name)}`)
 }
 
-async function run(name, wantedPort, cmd, cwd) {
+async function run(name, wantedPort, cmd, cwd, restoring = false, requested = undefined) {
   if (!validName(name)) die(`invalid name: ${name}`)
   if (!cmd.length) die("missing command — put it after `--`")
   // Record the working dir so `apps restore` relaunches from the same place
@@ -135,11 +188,14 @@ async function run(name, wantedPort, cmd, cwd) {
   const existing = readRegistry()[name]
   // Redeploying the SAME app: stop its old instance so we don't leak a duplicate.
   // Other apps are never touched.
-  if (existing && alive(existing.pid)) stop(existing.pid)
+  if (existing && alive(existing.pid)) {
+    stop(existing.pid)
+    // Give the old process a moment to release its port so the app keeps it.
+    for (let i = 0; i < 30 && !(await canBind(existing.port)); i++) await new Promise((r) => setTimeout(r, 100))
+  }
   // Auto-allocate a free port so a new app never collides with a running one.
   const prt = await freePort(wantedPort ?? (existing && existing.port), name)
-  // Substitute {port} in the command with the chosen port.
-  const finalCmd = cmd.map((a) => a.split("{port}").join(String(prt)))
+  const finalCmd = fillCommand(cmd, prt, name, requested)
 
   fs.mkdirSync(LOG_DIR, { recursive: true })
   const logFile = path.join(LOG_DIR, `${name}.log`)
@@ -150,19 +206,78 @@ async function run(name, wantedPort, cmd, cwd) {
     stdio: ["ignore", out, out],
     env: { ...process.env, PORT: String(prt), OPENCODE_APP_PREFIX: `/apps/${name}` },
   })
+  fs.closeSync(out)
+  // A missing binary reports asynchronously; without a listener it would crash the
+  // long-running `apps supervise` loop instead of failing just this app.
+  child.once("error", (err) => console.error(`apps: ${name}: ${err.message}`))
+  if (!child.pid) throw new Error(`could not start ${name}: ${finalCmd[0]} not found`)
+  let exited = false
+  child.once("exit", () => (exited = true))
   child.unref()
   const reg = readRegistry()
-  reg[name] = { port: prt, pid: child.pid, cmd: finalCmd, cwd: workdir, log: logFile }
+  // Keep fields stored by other commands on the entry (e.g. autoRestart).
+  // A deploy is a fresh start, so it clears `stopped` and stamps deployedAt; a
+  // restore relaunches the same deployment and keeps its original deployedAt.
+  const { stopped, ...kept } = reg[name] || {}
+  reg[name] = {
+    ...kept,
+    // A restore keeps the original deploy's origin; a new deploy records its own.
+    ...(restoring ? {} : origin(workdir)),
+    port: prt,
+    pid: child.pid,
+    cmd: finalCmd,
+    cwd: workdir,
+    log: logFile,
+    deployedAt: restoring && kept.deployedAt ? kept.deployedAt : Date.now(),
+    // The name the app was deployed under; differs from the slug after a collision.
+    requested: requested || kept.requested || name,
+  }
   writeRegistry(reg)
   console.log(`launched ${name} (pid ${child.pid}) -> 127.0.0.1:${prt}`)
   console.log(`  open: ${publicUrl(name)}`)
-  console.log(`  logs: ${logFile}`)
+  console.log(`  logs: apps logs ${name}`)
+  if (!restoring) await waitReady(name, prt, () => exited, logFile)
+}
+
+// After a deploy, wait until the app answers HTTP on its port, so a crash at startup is
+// reported right here (non-zero exit + log tail) instead of as a broken URL later.
+async function waitReady(name, port, hasExited, logFile, seconds = 20) {
+  for (let i = 0; i < seconds * 2; i++) {
+    if (hasExited()) break
+    const status = await new Promise((resolve) => {
+      const req = http.get({ host: "127.0.0.1", port, path: "/", timeout: 1000 }, (res) => {
+        res.resume()
+        resolve(res.statusCode)
+      })
+      req.on("error", () => resolve(0))
+      req.on("timeout", () => req.destroy())
+    })
+    if (status) {
+      if (status >= 500) console.log(`warning: ${name} answers but returns HTTP ${status}; check \`apps logs ${name}\``)
+      else console.log(`ready: ${name} is answering (HTTP ${status})`)
+      return
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+  console.error(
+    `apps: ${name} ${hasExited() ? "exited during startup" : `is not answering on port ${port} after ${seconds}s`}. Last log lines:`,
+  )
+  console.error(tail(logFile, 20))
+  process.exitCode = 1
+}
+
+function tail(file, lines) {
+  try {
+    return fs.readFileSync(file, "utf8").trimEnd().split("\n").slice(-lines).join("\n")
+  } catch {
+    return "(no log yet)"
+  }
 }
 
 // Auto-detect how to launch the app in `dir` and expose it as /apps/<name>/.
 // Returns { framework, cmd } ready for run(), { framework, hint } for a manual
 // command, or null. Uses {port} placeholders that run() substitutes.
-function detectDeploy(dir, name) {
+function detectDeploy(dir, name, slug = name) {
   const has = (f) => fs.existsSync(path.join(dir, f))
   const read = (f) => {
     try {
@@ -171,7 +286,7 @@ function detectDeploy(dir, name) {
       return ""
     }
   }
-  const prefix = `/apps/${name}`
+  const prefix = `/apps/${slug}`
 
   // --- Python ASGI (FastAPI / Starlette / Quart) — fully automatic ---
   // Prefer <name>.py so multiple apps in one folder deploy by name.
@@ -197,6 +312,13 @@ function detectDeploy(dir, name) {
     }
   }
 
+  // --- Built front-end (Vite, CRA, Next export ...) — serve the build output ---
+  // Preferred over a dev server: no extra process tree, no dev-server base config.
+  for (const out of ["dist", "build", "out"]) {
+    if (!has(path.join(out, "index.html"))) continue
+    return staticSite(path.join(dir, out), read(path.join(out, "index.html")), `${out}/`, prefix)
+  }
+
   // --- Node — needs a base-path config, so hand back a command ---
   if (has("package.json")) {
     let scripts = {}
@@ -212,29 +334,47 @@ function detectDeploy(dir, name) {
   }
 
   // --- Static site — proxy strips the prefix, so serve the folder as-is ---
-  if (has("index.html")) {
-    return {
-      framework: "static",
-      cmd: [pythonBin(), "-m", "http.server", "{port}", "--bind", "127.0.0.1", "--directory", dir],
-    }
-  }
+  if (has("index.html")) return staticSite(dir, read("index.html"), "", prefix)
 
   return null
+}
+
+// Serve a static folder. opencode strips /apps/<slug> before forwarding, so files are
+// served from the folder root; but the browser still sees /apps/<slug>/, so the page
+// must load its assets with relative paths. Absolute ones (/assets/x.js) would hit
+// opencode itself, so refuse with the fix instead of deploying a blank page.
+function staticSite(dir, html, label, prefix) {
+  const absolute = [...html.matchAll(/\b(?:src|href)\s*=\s*["'](\/(?!\/)[^"']*)["']/g)].map((m) => m[1])
+  if (absolute.length)
+    return {
+      framework: `static (${label || "./"}index.html)`,
+      error:
+        `${label}index.html loads ${absolute.slice(0, 3).join(", ")} from absolute paths, which break under ${prefix}/.\n` +
+        `Make them relative and rebuild: Vite \`base: './'\`, Create React App \`"homepage": "."\`, ` +
+        `plain HTML \`./assets/...\`. Then run \`apps deploy\` again.`,
+    }
+  return {
+    framework: label ? `static build (${label})` : "static",
+    cmd: [pythonBin(), "-m", "http.server", "{port}", "--bind", "127.0.0.1", "--directory", dir],
+  }
 }
 
 async function deploy(name) {
   if (!validName(name)) die(`invalid name: ${name} (use letters, digits, - and _)`)
   const dir = process.cwd()
-  const found = detectDeploy(dir, name)
+  const slug = slugFor(name, dir)
+  const found = detectDeploy(dir, name, slug)
   if (!found)
     die(
       `could not auto-detect an app in ${dir}.\n` +
-        `Deploy it explicitly:  apps run ${name} -- <start command with --port {port} and prefix /apps/${name}>`,
+        `Deploy it explicitly:  apps run ${name} -- <start command with --port {port} and prefix {prefix}>`,
     )
+  if (found.error) die(`detected ${found.framework}, but it cannot be served under its prefix yet:\n${found.error}`)
   if (!found.cmd)
-    die(`detected ${found.framework} — deploy it with:\n  apps run ${name} -- ${found.hint}`)
+    die(`detected ${found.framework} — deploy it with:\n  apps run ${name} -- ${found.hint.split(`/apps/${slug}`).join("{prefix}")}`)
   console.log(`detected ${found.framework} in ${dir}`)
-  await run(name, undefined, found.cmd, dir)
+  announceSlug(name, slug)
+  await run(slug, undefined, found.cmd, dir, false, name)
 }
 
 function list() {
@@ -266,17 +406,84 @@ function rm(name) {
   console.log(`unregistered ${name} (process, if any, left running)`)
 }
 
+// Relaunch a registered app exactly as recorded. The recorded command has the port
+// baked in, so the app can only come back on that port. Returns false if it is
+// already running.
+async function relaunch(name) {
+  const e = readRegistry()[name]
+  if (!e) throw new Error(`no such app: ${name}`)
+  if (alive(e.pid)) return false
+  if (!Array.isArray(e.cmd) || !e.cmd.length)
+    throw new Error(`${name} has no recorded start command; redeploy it with \`apps run\``)
+  if (e.cwd && !fs.existsSync(e.cwd)) throw new Error(`${name}: working directory is gone: ${e.cwd}`)
+  if (!(await canBind(e.port))) throw new Error(`${name}: port ${e.port} is already in use`)
+  await run(name, e.port, e.cmd, e.cwd, true)
+  return true
+}
+
 async function restore() {
-  const reg = readRegistry()
   let n = 0
-  for (const name of Object.keys(reg)) {
-    const e = reg[name]
-    if (Array.isArray(e.cmd) && e.cmd.length && !alive(e.pid)) {
-      await run(name, e.port, e.cmd, e.cwd)
-      n++
-    }
+  for (const [name, e] of Object.entries(readRegistry())) {
+    // An app stopped on purpose (`apps stop`, Stop in the UI) stays stopped across restarts.
+    if (!e || !Array.isArray(e.cmd) || !e.cmd.length || e.stopped) continue
+    // One broken app must not keep the others down.
+    const started = await relaunch(name).catch((err) => console.error(`apps: restore ${err.message}`))
+    if (started) n++
   }
   console.log(`restored ${n} app(s)`)
+}
+
+async function start(name) {
+  if (!(await relaunch(name))) return console.log(`${name} is already running`)
+}
+
+function stopApp(name) {
+  const reg = readRegistry()
+  const e = reg[name]
+  if (!e) throw new Error(`no such app: ${name}`)
+  const pid = e.pid
+  // Record `stopped` before killing, so `apps supervise` never sees the exit as a crash.
+  delete e.pid
+  e.stopped = true
+  writeRegistry(reg)
+  stop(pid)
+  console.log(`stopped ${name}; it stays stopped until \`apps start ${name}\``)
+}
+
+function set(name, key, value) {
+  const reg = readRegistry()
+  if (!reg[name]) throw new Error(`no such app: ${name}`)
+  if (key !== "auto-restart" || !["on", "off"].includes(value))
+    throw new Error("usage: apps set <name> auto-restart on|off")
+  reg[name].autoRestart = value === "on"
+  writeRegistry(reg)
+  console.log(`${name}: auto-restart ${value}`)
+}
+
+// Long-running watchdog, started once by the container entrypoint: relaunches apps
+// with auto-restart on that exited on their own. Apps stopped on purpose are left alone.
+async function supervise(seconds) {
+  console.log(`apps: supervising auto-restart apps every ${seconds}s`)
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, seconds * 1000))
+    for (const [name, e] of Object.entries(readRegistry())) {
+      if (!e || !e.autoRestart || e.stopped || alive(e.pid)) continue
+      await relaunch(name).catch((err) => console.error(`apps: auto-restart ${err.message}`))
+    }
+  }
+}
+
+// Run once at container start. The registry outlives the container, but its pids
+// do not: a fresh container has a new pid namespace, so every recorded pid is stale
+// and may now belong to an unrelated process. Forgetting them keeps `restore`,
+// `kill` and the Deployed Apps page from mistaking that process for an app or signalling it.
+function resetPids() {
+  const reg = readRegistry()
+  const names = Object.keys(reg).filter((n) => reg[n] && reg[n].pid)
+  if (!names.length) return
+  for (const n of names) delete reg[n].pid
+  writeRegistry(reg)
+  console.log(`cleared stale pids for ${names.length} app(s)`)
 }
 
 async function main() {
@@ -293,8 +500,24 @@ async function main() {
       const head = sep === -1 ? rest : rest.slice(0, sep)
       const cmd = sep === -1 ? [] : rest.slice(sep + 1)
       const name = head[0]
+      if (!validName(name)) die(`invalid name: ${name} (use letters, digits, - and _)`)
       const wanted = intPort(head[1]) // optional; undefined -> auto-allocate a free port
-      await run(name, wanted, cmd)
+      const slug = slugFor(name, process.cwd())
+      announceSlug(name, slug)
+      await run(slug, wanted, cmd, undefined, false, name)
+      break
+    }
+    case "logs": {
+      const e = readRegistry()[rest[0]]
+      if (!e) die(`no such app: ${rest[0]}`)
+      console.log(tail(e.log || path.join(LOG_DIR, `${rest[0]}.log`), intPort(rest[1]) ?? 50))
+      break
+    }
+    case "slug": {
+      if (!validName(rest[0])) die(`invalid name: ${rest[0]} (use letters, digits, - and _)`)
+      const slug = slugFor(rest[0], process.cwd())
+      console.log(slug)
+      console.log(`  url: ${publicUrl(slug)}   prefix: /apps/${slug}`)
       break
     }
     case "list":
@@ -310,6 +533,21 @@ async function main() {
     case "restore":
       await restore()
       break
+    case "reset-pids":
+      resetPids()
+      break
+    case "start":
+      await start(rest[0])
+      break
+    case "stop":
+      stopApp(rest[0])
+      break
+    case "set":
+      set(rest[0], rest[1], rest[2])
+      break
+    case "supervise":
+      await supervise(intPort(rest[0]) ?? 10)
+      break
     default:
       console.log(`opencode apps — expose loopback apps under /apps/<name>/  (registry: ${REGISTRY})
 
@@ -319,13 +557,23 @@ usage:
                                        prefix-aware, launches it on a free port, and registers it.
                                        The one-command way to expose an app.
   apps run <name> [port] -- <cmd...>   manual deploy: launch a detached app on a FREE port and
-                                       register it. Omit [port] to auto-pick; put {port} in <cmd>
-                                       for the chosen port. Never collides with or kills other apps.
+                                       register it. Omit [port] to auto-pick. In <cmd>, {port} is
+                                       the chosen port, {prefix} is /apps/<slug>, {name} the slug.
+                                       Never collides with or kills other apps.
+  apps logs <slug> [lines]             show the end of the app's log (default 50 lines)
+  apps slug <name>                     print the URL slug <name> gets when deployed from this
+                                       folder (<name>, or <name>-2, ... if another folder holds it)
   apps add <name> <port>               register an already-running app
   apps list                            list registered apps + status
+  apps start <name>                    relaunch a stopped app with its recorded command and port
+  apps stop <name>                     stop the app and keep it stopped across restarts
+  apps set <name> auto-restart on|off  relaunch the app whenever it exits on its own
   apps kill <name>                     stop the app process and unregister
   apps rm <name>                       unregister without killing
   apps restore                         relaunch registered apps that aren't running
+                                       (skips apps stopped with \`apps stop\`)
+  apps reset-pids                      forget recorded pids; run only at container start
+  apps supervise [seconds]             watchdog for auto-restart apps (started by the entrypoint)
 
 examples:
   cd /all-workspaces/<id> && apps deploy division        # FastAPI division.py -> /apps/division/
@@ -334,4 +582,4 @@ examples:
   }
 }
 
-main()
+main().catch((err) => die(err.message))

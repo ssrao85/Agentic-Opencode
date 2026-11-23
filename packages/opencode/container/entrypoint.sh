@@ -34,12 +34,34 @@ if [ -n "$global_skills_source" ] || [ -n "$global_skills_destination" ]; then
   cp -R "$global_skills_source"/. "$global_skills_destination"/.
 fi
 
+# Forget pids recorded by the previous container before anything reads them; see
+# `apps reset-pids`. Only server modes own the registry, so one-off CLI runs that
+# share the volume never touch a live server's entries.
+case "${1:-}" in
+  web | serve)
+    /usr/local/bin/apps reset-pids || true
+    # Older images ran a Python dashboard as the `dashboard` app; the Deployed Apps
+    # page is now built into opencode, so drop that entry once.
+    if grep -q '"/opt/opencode-dashboard"' "${OPENCODE_APPS_REGISTRY:-/all-workspaces/apps.json}" 2>/dev/null; then
+      /usr/local/bin/apps rm dashboard || true
+    fi
+    ;;
+esac
+
 auto_restore="$(printf '%s' "${OPENCODE_APPS_AUTO_RESTORE:-true}" | tr '[:upper:]' '[:lower:]')"
 case "$auto_restore:$1" in
   0:* | false:* | no:* | off:*)
     ;;
   *:web | *:serve)
     /usr/local/bin/apps restore || true
+    ;;
+esac
+
+# Watchdog for apps with auto-restart on (toggled on the Deployed Apps page). It runs
+# for the life of the container, independent of OPENCODE_APPS_AUTO_RESTORE.
+case "${1:-}" in
+  web | serve)
+    /usr/local/bin/apps supervise &
     ;;
 esac
 
