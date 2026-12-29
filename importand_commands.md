@@ -1,21 +1,21 @@
 # Important commands: Deploy-Apps
 
-- **Code:** https://github.com/PragyanBhatt/opencode, branch `Deploy-Apps`, commit `4ea3fc7`
+- **Code:** https://github.com/ssrao85/Agentic-Opencode, branch `pragyan-deploy-apps` (feature commit `4ea3fc7`)
 - **Image:** `quay.io/pragyan-redhat/opencode:v1.17.8-0.0.12-deploy-apps` (linux/amd64)
 - **Login (UI/API):** user `opencode`, password `<password>`
 
-Run all commands from the repo root (`opencode/`) unless noted. Never put real passwords or API keys in this file.
+Run all commands from the repo root (`Agentic-Opencode/`) unless noted. Never put real passwords or API keys in this file.
 
 ---
 
 ## 1. Get the code
 
 ```bash
-git clone -b Deploy-Apps https://github.com/PragyanBhatt/opencode.git
-cd opencode
+git clone -b pragyan-deploy-apps https://github.com/ssrao85/Agentic-Opencode.git
+cd Agentic-Opencode
 
 # Already cloned:
-git fetch origin Deploy-Apps && git checkout -B Deploy-Apps origin/Deploy-Apps
+git fetch origin pragyan-deploy-apps && git checkout -B pragyan-deploy-apps origin/pragyan-deploy-apps
 git log --oneline -1
 ```
 
@@ -319,11 +319,12 @@ git remote -v
 git fetch pragyan main
 git checkout -b pragyan-deploy-apps pragyan/main
 
-# Push as "Deploy-Apps" (the local name differs because macOS can't hold both Deploy-Apps and deploy-apps)
-git push pragyan pragyan-deploy-apps:refs/heads/Deploy-Apps
+# Push to origin
+# If a large push fails with HTTP 401, retry with: git -c http.postBuffer=157286400 push origin pragyan-deploy-apps
+git push origin pragyan-deploy-apps
 
 # Check
-git ls-remote pragyan refs/heads/Deploy-Apps
+git ls-remote origin refs/heads/pragyan-deploy-apps
 ```
 
 ---

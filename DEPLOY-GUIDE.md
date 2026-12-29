@@ -1,8 +1,8 @@
 # Deploy-Apps: build and deploy guide (macOS and Linux)
 
-This guide covers building the `Deploy-Apps` branch into a Docker image, running it locally, pushing it to quay.io, and deploying it on OpenShift.
+This guide covers building the `pragyan-deploy-apps` branch into a Docker image, running it locally, pushing it to quay.io, and deploying it on OpenShift.
 
-- **Repo:** https://github.com/PragyanBhatt/opencode, branch **`Deploy-Apps`**
+- **Repo:** https://github.com/ssrao85/Agentic-Opencode, branch **`pragyan-deploy-apps`**
 - **Output:** a `linux/amd64` image that runs on OpenShift
 - **Time:** about 10 minutes for the binaries, plus image build time (fast on Linux x86_64, 30–60 minutes the first time on a Mac)
 
@@ -53,15 +53,15 @@ docker version                             # shows both Client and Server
 ## Step 2: Get the code (both)
 
 ```bash
-git clone -b Deploy-Apps https://github.com/PragyanBhatt/opencode.git
-cd opencode
-git log --oneline -1                       # 4ea3fc7 feat: deployed apps in the opencode UI ...
+git clone -b pragyan-deploy-apps https://github.com/ssrao85/Agentic-Opencode.git
+cd Agentic-Opencode
+git log --oneline -3                       # includes 4ea3fc7 feat: deployed apps in the opencode UI ...
 ```
 
 If you already have a clone:
 ```bash
-git fetch origin Deploy-Apps
-git checkout -B Deploy-Apps origin/Deploy-Apps
+git fetch origin pragyan-deploy-apps
+git checkout -B pragyan-deploy-apps origin/pragyan-deploy-apps
 ```
 
 ---
@@ -122,7 +122,7 @@ Check the image:
 ```bash
 docker image inspect opencode-local:deploy-apps \
   --format '{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}'
-# amd64 4ea3fc7
+# amd64 <commit you built, from: git rev-parse --short HEAD>
 ```
 
 ---

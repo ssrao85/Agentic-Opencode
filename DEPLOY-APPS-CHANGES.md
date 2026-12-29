@@ -1,6 +1,6 @@
 # Deploy-Apps: changes on top of `main`
 
-**Branch:** `Deploy-Apps`, built from Pragyan `main` at `90cb972`.
+**Branch:** `pragyan-deploy-apps`, built from Pragyan `main` at `90cb972`.
 **Size:** 29 files, about 2,280 lines added and 130 removed.
 **Tested in:** Docker image `opencode-local:deploy-apps-pragyan` (linux/amd64), run locally at http://localhost:3000.
 
