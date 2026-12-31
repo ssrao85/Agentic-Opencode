@@ -1,0 +1,2 @@
+# Never install azure-identity (it brings in msal and PyJWT); see container/python/azure/identity.
+azure-identity ; sys_platform == "never"

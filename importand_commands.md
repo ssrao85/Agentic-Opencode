@@ -48,7 +48,7 @@ ls packages/opencode/dist/opencode-linux-x64-baseline-musl/bin/opencode
 ```bash
 REV=$(git rev-parse --short HEAD)
 
-docker build --platform linux/amd64 \
+docker build --pull --no-cache --platform linux/amd64 \
   -f packages/opencode/Dockerfile \
   --build-arg REVISION="$REV" \
   -t opencode-local:$REV \
@@ -62,7 +62,7 @@ docker image inspect opencode-local:$REV \
 
 **If the build fails on a network error,** retry it automatically:
 ```bash
-for i in 1 2 3; do docker build --platform linux/amd64 -f packages/opencode/Dockerfile \
+for i in 1 2 3; do docker build --pull --no-cache --platform linux/amd64 -f packages/opencode/Dockerfile \
   --build-arg REVISION="$REV" -t opencode-local:$REV packages/opencode && break; done
 ```
 

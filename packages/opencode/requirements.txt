@@ -6,7 +6,6 @@ scikit-learn
 matplotlib
 seaborn
 plotly
-nltk
 spacy
 dask
 joblib
@@ -20,12 +19,15 @@ reportlab
 pypdf
 pdfplumber
 pymupdf
-markdown
+markdown-it-py
 pypandoc
 sqlalchemy
 psycopg
 aiosqlite
 requests
+httpx
+six
+regex
 beautifulsoup4
 fastapi
 uvicorn
@@ -34,4 +36,3 @@ python-multipart
 python-dotenv
 markitdown[all]
 Faker
-weasyprint

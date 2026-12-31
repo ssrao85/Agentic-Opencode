@@ -1,4 +1,4 @@
-ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.11.23
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.14.0
 FROM ${UV_IMAGE} AS uv
 
 FROM alpine:3.22 AS base
@@ -7,14 +7,16 @@ ARG BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
 ENV BUN_RUNTIME_TRANSPILER_CACHE_PATH=${BUN_RUNTIME_TRANSPILER_CACHE_PATH}
 
 
-RUN apk add --no-cache \
+# Security fixes only arrive when this layer is rebuilt, so build releases with
+# `docker build --pull --no-cache`; a cached layer keeps old, vulnerable packages.
+# py3-pip is left out on purpose: /opt/venv has its own, newer pip.
+RUN apk upgrade --no-cache && apk add --no-cache \
     libgcc \
     libstdc++ \
     ripgrep \
     sqlite \
     sqlite-dev \
     python3 \
-    py3-pip \
     python3-dev \
     nodejs \
     npm \
@@ -131,11 +133,15 @@ ENV PATH="${VIRTUAL_ENV}/bin:${PATH}"
 
 RUN python3 -m venv ${VIRTUAL_ENV}
 
-COPY requirements.txt /tmp/requirements.txt
+# nltk, markdown, weasyprint and PyJWT are left out: they have open security findings with
+# no fix. Use spacy, markdown-it-py and headless Chromium (HTML to PDF) instead.
+COPY requirements.txt requirements-overrides.txt /tmp/
 
-RUN uv pip install --python ${VIRTUAL_ENV}/bin/python --upgrade pip setuptools wheel \
-    && uv pip install --python ${VIRTUAL_ENV}/bin/python --no-cache -r /tmp/requirements.txt \
-    && rm /tmp/requirements.txt
+RUN uv pip install --python ${VIRTUAL_ENV}/bin/python --no-cache --upgrade pip setuptools wheel \
+    && uv pip install --python ${VIRTUAL_ENV}/bin/python --no-cache -r /tmp/requirements.txt --override /tmp/requirements-overrides.txt \
+    && rm /tmp/requirements.txt /tmp/requirements-overrides.txt
+
+COPY container/python/azure/identity ${VIRTUAL_ENV}/lib/python3.12/site-packages/azure/identity
 
 # Allow OpenShift arbitrary UID users, usually in group 0, to write to the venv
 RUN chgrp -R 0 ${VIRTUAL_ENV} \

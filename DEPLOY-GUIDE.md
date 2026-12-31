@@ -103,7 +103,7 @@ ls packages/opencode/dist/opencode-linux-x64-baseline-musl/bin/opencode   # must
 ```bash
 REV=$(git rev-parse --short HEAD)
 
-docker build --platform linux/amd64 \
+docker build --pull --no-cache --platform linux/amd64 \
   -f packages/opencode/Dockerfile \
   --build-arg REVISION="$REV" \
   -t opencode-local:deploy-apps \
